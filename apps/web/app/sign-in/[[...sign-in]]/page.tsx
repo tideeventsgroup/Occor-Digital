@@ -1,3 +1,5 @@
+import { Suspense } from "react";
+import { CustomSignIn } from "@/components/custom-sign-in";
 import { authMode } from "@/lib/env";
 import { DEMO_PEOPLE } from "@/lib/data/demo";
 import { demoSignIn } from "@/app/actions";
@@ -6,10 +8,11 @@ export const metadata = { title: "Sign in" };
 
 export default async function SignInPage() {
   if (authMode === "clerk") {
-    const { SignIn } = await import("@clerk/nextjs");
     return (
-      <main style={{ minHeight: "100dvh", display: "grid", placeItems: "center", padding: 16 }}>
-        <SignIn />
+      <main style={{ minHeight: "100dvh", display: "grid", placeItems: "center", padding: 16, background: "var(--brand-900)" }}>
+        <Suspense fallback={null}>
+          <CustomSignIn title="Sign in to OCCUR" />
+        </Suspense>
       </main>
     );
   }
