@@ -13,6 +13,12 @@ function message(err: unknown): string {
   const e = (err as { errors?: { longMessage?: string; message?: string }[] })?.errors?.[0];
   return e?.longMessage || e?.message || "Something went wrong. Please try again.";
 }
+/** Clerk wants a username on every account. People sign in with their email, so make one they never have to see. */
+function genUsername(email: string) {
+  const base = (email.split("@")[0] ?? "user").toLowerCase().replace(/[^a-z0-9_-]/g, "").slice(0, 20) || "user";
+  const tail = Array.from(crypto.getRandomValues(new Uint8Array(3)), (b) => b.toString(16).padStart(2, "0")).join("");
+  return `${base}-${tail}`;
+}
 const Spinner = () => <span className="spin" aria-hidden="true"></span>;
 
 function useCountdown(start: number) {
@@ -93,7 +99,10 @@ export function CustomSignUp() {
   const onDetails = (ev: FormEvent) => { ev.preventDefault(); void run(async () => {
     if (!terms) throw new Error("Please agree to the terms to continue.");
     if (!pwOk) throw new Error(`Choose a stronger password of at least ${MIN_PW} characters.`);
-    const res = await signUp!.create({ emailAddress: email.trim(), password, firstName: first, lastName: rest.join(" ") || undefined, ...(username.trim() ? { username: username.trim() } : {}) });
+    let res = await signUp!.create({ emailAddress: email.trim(), password, firstName: first, lastName: rest.join(" ") || undefined, ...(username.trim() ? { username: username.trim() } : {}) });
+    if (res.missingFields.includes("username") && !needsUsername) {
+      try { res = await res.update({ username: genUsername(email.trim()) }); } catch { /* fall back to asking below */ }
+    }
     const missing = res.missingFields.filter((f) => f !== "email_address");
     if (missing.includes("username")) { setNeedsUsername(true); throw new Error("Choose a username to continue. Use letters, numbers and underscores."); }
     if (missing.length) throw new Error(`Sign-up also needs: ${missing.join(", ").replace(/_/g, " ")}. Contact OCCUR support.`);
@@ -111,7 +120,7 @@ export function CustomSignUp() {
 
   const onInvite = (ev: FormEvent) => { ev.preventDefault(); void run(async () => {
     if (!pwOk) throw new Error(`Choose a stronger password of at least ${MIN_PW} characters.`);
-    const res = await signUp!.update({ password, firstName: first || undefined, lastName: rest.join(" ") || undefined, ...(username.trim() ? { username: username.trim() } : {}) });
+    const res = await signUp!.update({ password, firstName: first || undefined, lastName: rest.join(" ") || undefined, ...(username.trim() ? { username: username.trim() } : signUp!.missingFields.includes("username") && !needsUsername ? { username: genUsername(inviteEmail ?? "user") } : {}) });
     if (res.status !== "complete" && res.missingFields.includes("username")) { setNeedsUsername(true); throw new Error("Choose a username to continue. Use letters, numbers and underscores."); }
     if (res.status === "complete" && res.createdSessionId) { await setActive!({ session: res.createdSessionId }); goHome(); return; }
     throw new Error("We could not finish setting up your account. Ask your company admin to send a new invitation.");
