@@ -121,7 +121,7 @@ export function CustomSignUp() {
         <span className="badge-ic"><Icon name="alert" size={28} /></span>
         <div>
           <h1>This invitation can&apos;t be used</h1>
-          <p className="sub">{error ?? "The link may have expired or already been used."} Ask your company admin to send you a new invitation.</p>
+          <p className="sub">This invitation link is not valid, has expired or has already been used. Ask your company admin to send you a new invitation.</p>
         </div>
         <a className="btn p xl block" href="/sign-in"><span className="bl">Go to sign in</span></a>
       </AuthShell>
