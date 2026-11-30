@@ -7,7 +7,7 @@ import { Icon } from "@/lib/icon";
 import { AuthShell } from "@/components/auth/auth-shell";
 import { Field, MIN_PW, OtpBoxes, PasswordMeter, strength } from "@/components/auth/fields";
 
-type Step = "details" | "verify" | "invite" | "joining" | "invalid";
+type Step = "you" | "login" | "company" | "verify" | "invite" | "joining" | "invalid";
 
 function message(err: unknown): string {
   const e = (err as { errors?: { longMessage?: string; message?: string }[] })?.errors?.[0];
@@ -16,6 +16,15 @@ function message(err: unknown): string {
 const USERNAME_OK = /^[a-zA-Z0-9_-]{4,64}$/;
 const USERNAME_RULE = "Choose a username of 4 to 64 characters, using letters, numbers, - and _ only.";
 const USERNAME_HINT = "Letters, numbers, - and _ only, at least 4 characters. Used to sign in.";
+const STEPS = ["About you", "Sign-in details", "Your company", "Verify email"];
+function Progress({ n }: { n: number }) {
+  return (
+    <div className="steps" role="group" aria-label={`Step ${n} of ${STEPS.length}: ${STEPS[n - 1]}`}>
+      <div className="bars" aria-hidden="true">{STEPS.map((_, i) => <i key={i} className={i < n ? "on" : ""} />)}</div>
+      <span className="note">Step {n} of {STEPS.length} · {STEPS[n - 1]}</span>
+    </div>
+  );
+}
 const Spinner = () => <span className="spin" aria-hidden="true"></span>;
 
 function useCountdown(start: number) {
@@ -36,12 +45,13 @@ export function CustomSignUp() {
   const params = useSearchParams();
   const ticket = params.get("__clerk_ticket");
   const inviteKind = params.get("__clerk_status");
-  const [step, setStep] = useState<Step>(ticket && inviteKind !== "sign_in" ? "invite" : "details");
+  const [step, setStep] = useState<Step>(ticket && inviteKind !== "sign_in" ? "invite" : "you");
   const [name, setName] = useState("");
   const [company, setCompany] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [username, setUsername] = useState("");
+  const [confirm, setConfirm] = useState("");
   const [terms, setTerms] = useState(false);
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -92,10 +102,19 @@ export function CustomSignUp() {
     goHome();
   }
 
-  const onDetails = (ev: FormEvent) => { ev.preventDefault(); void run(async () => {
+  const go = (to: Step) => { setError(null); setStep(to); };
+  const onYou = (ev: FormEvent) => { ev.preventDefault();
+    if (name.trim().length < 2) return setError("Enter your name.");
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim())) return setError("Enter a valid work email address.");
+    go("login"); };
+  const onLogin = (ev: FormEvent) => { ev.preventDefault();
+    if (!USERNAME_OK.test(username.trim())) return setError(USERNAME_RULE);
+    if (!pwOk) return setError(`Choose a stronger password: at least ${MIN_PW} characters and three of the four rules below.`);
+    if (password !== confirm) return setError("The two passwords do not match.");
+    go("company"); };
+  const onCompany = (ev: FormEvent) => { ev.preventDefault(); void run(async () => {
+    if (company.trim().length < 2) throw new Error("Enter your company name.");
     if (!terms) throw new Error("Please agree to the terms to continue.");
-    if (!pwOk) throw new Error(`Choose a stronger password of at least ${MIN_PW} characters.`);
-    if (!USERNAME_OK.test(username.trim())) throw new Error(USERNAME_RULE);
     const res = await signUp!.create({ emailAddress: email.trim(), username: username.trim(), password, firstName: first, lastName: rest.join(" ") || undefined });
     const missing = res.missingFields.filter((f) => f !== "email_address");
     if (missing.length) throw new Error(`Sign-up also needs: ${missing.join(", ").replace(/_/g, " ")}. Contact OCCUR support.`);
@@ -147,7 +166,8 @@ export function CustomSignUp() {
 
   if (step === "verify") {
     return (
-      <AuthShell help={<>Wrong email? <a href="#" onClick={(e) => { e.preventDefault(); setStep("details"); setError(null); }}>Start again</a></>}>
+      <AuthShell help={<>Wrong email? <a href="#" onClick={(e) => { e.preventDefault(); setStep("you"); setError(null); }}>Start again</a></>}>
+        <Progress n={4} />
         <span className="badge-ic env-anim"><Icon name="mail" size={28} /></span>
         <div>
           <h1>Check your inbox</h1>
@@ -188,26 +208,59 @@ export function CustomSignUp() {
     );
   }
 
+  const col = { display: "flex", flexDirection: "column", gap: 18 } as const;
+  const head = (n: number, title: string, sub: string) => (
+    <div>
+      {n === 1 && <span className="pill lav trial" style={{ display: "inline-flex", marginBottom: 14 }}>14-day free trial · no card needed</span>}
+      <h1 className="reg-h">{title}</h1>
+      <p className="sub">{sub}</p>
+    </div>
+  );
+
+  if (step === "login") {
+    return (
+      <AuthShell help={signInLink}>
+        <form onSubmit={onLogin} style={col} noValidate>
+          <Progress n={2} />
+          {head(2, "Choose how you sign in", "Pick a username and a strong password. You can sign in with either your username or your email.")}
+          <Field label="Username" id="reg-user" icon="users" value={username} onChange={setUsername} autoComplete="username" hint={USERNAME_HINT} />
+          <Field label="Password" id="reg-pw" type="password" icon="lock" value={password} onChange={setPassword} autoComplete="new-password" placeholder={`At least ${MIN_PW} characters`} />
+          <PasswordMeter password={password} />
+          <Field label="Confirm password" id="reg-pw2" type="password" icon="lock" value={confirm} onChange={setConfirm} autoComplete="new-password" />
+          {err}
+          <button type="submit" className="btn p xl block"><span className="bl">Continue</span></button>
+          <button type="button" className="btn g block" onClick={() => go("you")}><Icon name="left" size={16} /> Back</button>
+        </form>
+      </AuthShell>
+    );
+  }
+
+  if (step === "company") {
+    return (
+      <AuthShell help={signInLink}>
+        <form onSubmit={onCompany} style={col} noValidate>
+          <Progress n={3} />
+          {head(3, "Set up your company", "This is the company you will run in OCCUR. You will be the account owner and can invite your team next.")}
+          <Field label="Company name" id="reg-co" icon="building" value={company} onChange={setCompany} autoComplete="organization" />
+          <label className="cbx" htmlFor="reg-terms"><input id="reg-terms" type="checkbox" checked={terms} onChange={(e) => setTerms(e.target.checked)} />I agree to the terms of service and the data processing agreement</label>
+          <div id="clerk-captcha" />
+          {err}
+          <button type="submit" className={`btn p xl block${busy ? " loading" : ""}`} disabled={!isLoaded || busy}><Spinner /><span className="bl">Create account and send code</span></button>
+          <button type="button" className="btn g block" onClick={() => go("login")} disabled={busy}><Icon name="left" size={16} /> Back</button>
+        </form>
+      </AuthShell>
+    );
+  }
+
   return (
     <AuthShell help={signInLink}>
-      <form onSubmit={onDetails} style={{ display: "flex", flexDirection: "column", gap: 18 }}>
-        <div>
-          <span className="pill lav trial" style={{ display: "inline-flex" }}>14-day free trial · no card needed</span>
-          <h1 className="reg-h" style={{ marginTop: 14 }}>Set up your company</h1>
-          <p className="sub">You will be the account owner. Invite your team in the next step.</p>
-        </div>
-        <div className="fgrid" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-          <Field label="Your name" id="reg-name" icon="users" value={name} onChange={setName} autoComplete="name" />
-          <Field label="Company name" id="reg-co" icon="building" value={company} onChange={setCompany} autoComplete="organization" />
-        </div>
+      <form onSubmit={onYou} style={col} noValidate>
+        <Progress n={1} />
+        {head(1, "Create your OCCUR account", "Start with you. It takes about two minutes.")}
+        <Field label="Your name" id="reg-name" icon="users" value={name} onChange={setName} autoComplete="name" />
         <Field label="Work email" id="reg-email" type="email" value={email} onChange={setEmail} autoComplete="email" />
-        <Field label="Username" id="reg-user" icon="users" value={username} onChange={setUsername} autoComplete="username" hint={USERNAME_HINT} minLength={4} />
-        <Field label="Password" id="reg-pw" type="password" icon="lock" value={password} onChange={setPassword} autoComplete="new-password" placeholder={`At least ${MIN_PW} characters`} minLength={MIN_PW} />
-        <PasswordMeter password={password} />
-        <label className="cbx" htmlFor="reg-terms"><input id="reg-terms" type="checkbox" checked={terms} onChange={(e) => setTerms(e.target.checked)} />I agree to the terms of service and the data processing agreement</label>
-        <div id="clerk-captcha" />
         {err}
-        <button type="submit" className={`btn p xl block${busy ? " loading" : ""}`} disabled={!isLoaded || busy}><Spinner /><span className="bl">Create account</span></button>
+        <button type="submit" className="btn p xl block"><span className="bl">Continue</span></button>
       </form>
     </AuthShell>
   );

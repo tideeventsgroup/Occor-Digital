@@ -174,3 +174,10 @@
 .auth-page .orglist button{width:100%;text-align:left;display:flex;gap:12px;align-items:center;padding:12px 14px;border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--ink);font:inherit;cursor:pointer}
 .auth-page .orglist button:hover{border-color:var(--brand-500)}
 @media (max-width:520px){.auth-page .fgrid{grid-template-columns:1fr!important}}
+.auth-page .steps{display:flex;flex-direction:column;gap:8px}
+.auth-page .steps .bars{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.auth-page .steps .bars i{height:6px;border-radius:999px;background:var(--line);transition:background .3s}
+.auth-page .steps .bars i.on{background:var(--brand-600)}
+/* Long forms scroll inside the form column instead of being clipped */
+.auth-page .af-mid{overflow-y:auto;align-items:safe center}
+.auth-page .auth-box{padding-block:4px}
