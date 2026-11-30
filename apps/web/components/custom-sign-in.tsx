@@ -2,8 +2,12 @@
 import { useState, type FormEvent } from "react";
 import { useSearchParams } from "next/navigation";
 import { useSignIn } from "@clerk/nextjs";
+import { Icon } from "@/lib/icon";
+import { AuthShell } from "@/components/auth/auth-shell";
+import { Field, OtpBoxes, PasswordMeter, strength } from "@/components/auth/fields";
 
-type Step = "password" | "code" | "forgot" | "reset";
+type Step = "password" | "code" | "forgot" | "sent" | "reset";
+type Factor = "email_code" | "totp" | "phone_code";
 
 function message(err: unknown): string {
   const e = (err as { errors?: { longMessage?: string; message?: string }[] })?.errors?.[0];
@@ -15,22 +19,27 @@ function safeNext(raw: string | null): string {
   return raw && raw.startsWith("/") && !raw.startsWith("//") && !raw.includes("\\") ? raw : "/";
 }
 
-/** OCCUR's own sign-in form, built on Clerk's custom-flow hooks. Clerk still does the authentication. */
+const Spinner = () => <span className="spin" aria-hidden="true"></span>;
+
+/** OCCUR's own sign-in screens (from the design), built on Clerk's custom-flow hooks. Clerk still does the authentication. */
 export function CustomSignIn({ title, message: intro }: { title: string; message?: string }) {
   const { isLoaded, signIn, setActive } = useSignIn();
   const next = safeNext(useSearchParams().get("redirect_url"));
   const [step, setStep] = useState<Step>("password");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
   const [code, setCode] = useState("");
-  const [factor, setFactor] = useState<"email_code" | "totp" | "phone_code">("email_code");
+  const [factor, setFactor] = useState<Factor>("email_code");
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(false);
 
   async function finish(res: { status: string | null; createdSessionId: string | null }) {
     if (res.status === "complete" && res.createdSessionId) {
       await setActive!({ session: res.createdSessionId });
+      setDone(true);
       window.location.assign(next);
       return true;
     }
@@ -42,22 +51,17 @@ export function CustomSignIn({ title, message: intro }: { title: string; message
     const options = res.supportedSecondFactors ?? [];
     const pick = options.find((f) => f.strategy === "totp") ?? options.find((f) => f.strategy === "email_code") ?? options.find((f) => f.strategy === "phone_code");
     if (!pick) throw new Error("This account needs a verification method that is not available here. Contact your administrator.");
-    setFactor(pick.strategy as typeof factor);
-    if (pick.strategy === "email_code") {
-      await res.prepareSecondFactor({ strategy: "email_code" });
-      setInfo("We emailed you a code.");
-    } else if (pick.strategy === "phone_code") {
-      await res.prepareSecondFactor({ strategy: "phone_code" });
-      setInfo("We texted you a code.");
-    } else setInfo("Enter the code from your authenticator app.");
-    setCode("");
-    setStep("code");
+    setFactor(pick.strategy as Factor);
+    if (pick.strategy === "email_code") { await res.prepareSecondFactor({ strategy: "email_code" }); setInfo("We emailed you a 6-digit code."); }
+    else if (pick.strategy === "phone_code") { await res.prepareSecondFactor({ strategy: "phone_code" }); setInfo("We texted you a 6-digit code."); }
+    else setInfo(null);
+    setCode(""); setStep("code");
   }
 
   async function run(fn: () => Promise<void>) {
     if (!isLoaded || busy) return;
     setBusy(true); setError(null);
-    try { await fn(); } catch (e) { setError(e instanceof Error && !(e as any).errors ? e.message : message(e)); }
+    try { await fn(); } catch (e) { setError(e instanceof Error && !(e as { errors?: unknown }).errors ? e.message : message(e)); setCode((c) => (step === "code" ? "" : c)); }
     finally { setBusy(false); }
   }
 
@@ -68,69 +72,99 @@ export function CustomSignIn({ title, message: intro }: { title: string; message
     throw new Error("We could not finish signing you in. Please try again.");
   }); };
 
-  const onCode = (ev: FormEvent) => { ev.preventDefault(); void run(async () => {
-    const res = await signIn!.attemptSecondFactor({ strategy: factor, code: code.trim() });
+  const verify = (c: string) => void run(async () => {
+    const res = await signIn!.attemptSecondFactor({ strategy: factor, code: c });
     if (!(await finish(res))) throw new Error("That code did not work. Please try again.");
-  }); };
+  });
 
   const onForgot = (ev: FormEvent) => { ev.preventDefault(); void run(async () => {
     await signIn!.create({ strategy: "reset_password_email_code", identifier: email.trim() });
-    setInfo("If that email has an account, we have sent a code."); setCode(""); setPassword(""); setStep("reset");
+    setCode(""); setPassword(""); setConfirm(""); setStep("sent");
   }); };
 
+  const pwOk = password.length >= 12 && strength(password).score >= 3 && password === confirm;
   const onReset = (ev: FormEvent) => { ev.preventDefault(); void run(async () => {
-    const v = await signIn!.attemptFirstFactor({ strategy: "reset_password_email_code", code: code.trim(), password });
+    if (code.length < 6) throw new Error("Enter the 6-digit code from your email.");
+    if (password !== confirm) throw new Error("The two passwords do not match.");
+    const v = await signIn!.attemptFirstFactor({ strategy: "reset_password_email_code", code, password });
     if (v.status === "needs_second_factor") return secondStep(v);
     if (!(await finish(v))) throw new Error("We could not reset your password. Please try again.");
   }); };
 
-  const back = () => { setStep("password"); setError(null); setInfo(null); setCode(""); };
+  const to = (s: Step) => { setStep(s); setError(null); setInfo(null); if (s !== "reset") setCode(""); };
+  const status = (
+    <div aria-live="polite">
+      {info && <p className="note">{info}</p>}
+      {error && <p role="alert" className="err">{error}</p>}
+    </div>
+  );
+
+  if (step === "code") {
+    return (
+      <AuthShell help={<>Wrong account? <a href="#" onClick={(e) => { e.preventDefault(); to("password"); }}>Back to sign in</a></>}>
+        <span className="badge-ic"><Icon name="shield" size={28} /></span>
+        <div>
+          <h1>Enter your code</h1>
+          <p className="sub">{factor === "totp" ? "Open your authenticator app and enter the 6-digit code for OCCUR. It changes every 30 seconds." : "Enter the 6-digit code we sent you."}</p>
+        </div>
+        <OtpBoxes value={code} onChange={setCode} onComplete={verify} disabled={busy || done} ok={done} />
+        {status}
+        <button type="button" className={`btn p xl block${busy ? " loading" : ""}`} disabled={!isLoaded || busy || code.length < 6} onClick={() => verify(code)}><Spinner /><span className="bl">Verify and continue</span></button>
+        <button type="button" className="btn g block" onClick={() => to("password")}><Icon name="left" size={16} /> Back to sign in</button>
+      </AuthShell>
+    );
+  }
+
+  if (step === "forgot" || step === "sent") {
+    return (
+      <AuthShell help={<>Remembered it? <a href="#" onClick={(e) => { e.preventDefault(); to("password"); }}>Sign in</a></>}>
+        {step === "forgot" ? (
+          <form onSubmit={onForgot} className="stack" style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+            <span className="badge-ic"><Icon name="lock" size={28} /></span>
+            <div><h1>Forgot your password?</h1><p className="sub">Enter your work email and we will send a 6-digit code.</p></div>
+            <Field label="Work email" id="forgot-email" type="email" value={email} onChange={setEmail} autoComplete="email" />
+            {status}
+            <button type="submit" className={`btn p xl block${busy ? " loading" : ""}`} disabled={!isLoaded || busy}><Spinner /><span className="bl">Send code</span></button>
+            <button type="button" className="btn g block" onClick={() => to("password")}><Icon name="left" size={16} /> Back to sign in</button>
+          </form>
+        ) : (
+          <div style={{ display: "flex", flexDirection: "column", gap: 18 }} aria-live="polite">
+            <span className="badge-ic ok"><svg className="i draw" viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m5 12 5 5L20 7" /></svg></span>
+            <div><h1>Check your inbox</h1><p className="sub">If an account exists for that email, a 6-digit code is on its way. Check spam if it has not arrived in 5 minutes.</p></div>
+            <button type="button" className="btn p xl block" onClick={() => to("reset")}><span className="bl">Enter the code</span></button>
+            <button type="button" className="btn g block" onClick={() => to("password")}>Back to sign in</button>
+          </div>
+        )}
+      </AuthShell>
+    );
+  }
+
+  if (step === "reset") {
+    return (
+      <AuthShell help={<>Need help? Contact your company admin.</>}>
+        <form onSubmit={onReset} style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+          <div><h1>Choose a new password</h1><p className="sub">Enter the code we emailed to {email || "you"}, then a new password. Signing in again will end your other sessions.</p></div>
+          <OtpBoxes value={code} onChange={setCode} disabled={busy || done} />
+          <Field label="New password" id="reset-pw" type="password" icon="lock" value={password} onChange={setPassword} autoComplete="new-password" placeholder="At least 12 characters" minLength={12} />
+          <PasswordMeter password={password} />
+          <Field label="Confirm password" id="reset-pw2" type="password" icon="lock" value={confirm} onChange={setConfirm} autoComplete="new-password" />
+          {status}
+          <button type="submit" className={`btn p xl block${busy ? " loading" : ""}`} disabled={!isLoaded || busy || !pwOk || code.length < 6}><Spinner /><span className="bl">Save and sign in</span></button>
+        </form>
+      </AuthShell>
+    );
+  }
 
   return (
-    <div className="card stack" style={{ width: "min(440px, 100%)" }}>
-      <div style={{ fontWeight: 800, fontSize: 28, letterSpacing: ".04em", color: "var(--brand-900)" }}>OCCUR</div>
-      <div>
-        <h1 style={{ margin: "0 0 4px", fontSize: 24 }}>{step === "forgot" || step === "reset" ? "Reset your password" : step === "code" ? "Check your code" : title}</h1>
-        {step === "password" && intro && <p className="muted" style={{ margin: 0 }}>{intro}</p>}
-      </div>
-      <div aria-live="polite">
-        {info && <p className="muted" style={{ margin: 0 }}>{info}</p>}
-        {error && <p role="alert" style={{ margin: 0, color: "var(--danger)", fontWeight: 600 }}>{error}</p>}
-      </div>
-
-      {step === "password" && (
-        <form onSubmit={onPassword} className="stack">
-          <label className="field"><span>Email</span><input className="inp" type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} /></label>
-          <label className="field"><span>Password</span><input className="inp" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} /></label>
-          <button className="btn p" type="submit" disabled={!isLoaded || busy}>{busy ? "Signing in…" : "Sign in"}</button>
-          <button className="btn" type="button" onClick={() => { setStep("forgot"); setError(null); setInfo(null); }}>Forgot your password?</button>
-        </form>
-      )}
-
-      {step === "code" && (
-        <form onSubmit={onCode} className="stack">
-          <label className="field"><span>Verification code</span><input className="inp" inputMode="numeric" autoComplete="one-time-code" required value={code} onChange={(e) => setCode(e.target.value)} /></label>
-          <button className="btn p" type="submit" disabled={!isLoaded || busy}>{busy ? "Checking…" : "Verify"}</button>
-          <button className="btn" type="button" onClick={back}>Back</button>
-        </form>
-      )}
-
-      {step === "forgot" && (
-        <form onSubmit={onForgot} className="stack">
-          <label className="field"><span>Email</span><input className="inp" type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} /></label>
-          <button className="btn p" type="submit" disabled={!isLoaded || busy}>{busy ? "Sending…" : "Email me a code"}</button>
-          <button className="btn" type="button" onClick={back}>Back to sign in</button>
-        </form>
-      )}
-
-      {step === "reset" && (
-        <form onSubmit={onReset} className="stack">
-          <label className="field"><span>Code from your email</span><input className="inp" inputMode="numeric" autoComplete="one-time-code" required value={code} onChange={(e) => setCode(e.target.value)} /></label>
-          <label className="field"><span>New password</span><input className="inp" type="password" autoComplete="new-password" required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} /></label>
-          <button className="btn p" type="submit" disabled={!isLoaded || busy}>{busy ? "Saving…" : "Set password and sign in"}</button>
-          <button className="btn" type="button" onClick={back}>Back to sign in</button>
-        </form>
-      )}
-    </div>
+    <AuthShell>
+      <form onSubmit={onPassword} style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+        <div><h1>{title}</h1><p className="sub">{intro ?? "Sign in with the email your company invited."}</p></div>
+        <Field label="Work email" id="login-email" type="email" value={email} onChange={setEmail} autoComplete="email" />
+        <Field label="Password" id="login-pw" type="password" icon="lock" value={password} onChange={setPassword} autoComplete="current-password"
+          aside={<a href="#" onClick={(e) => { e.preventDefault(); to("forgot"); }}>Forgot password?</a>} />
+        {status}
+        <button type="submit" className={`btn p xl block${busy || done ? " loading" : ""}`} disabled={!isLoaded || busy || done}><Spinner /><span className="bl">Sign in</span></button>
+      </form>
+    </AuthShell>
   );
 }
