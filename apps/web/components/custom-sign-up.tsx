@@ -38,6 +38,8 @@ export function CustomSignUp() {
   const [company, setCompany] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [username, setUsername] = useState("");
+  const [needsUsername, setNeedsUsername] = useState(false);
   const [terms, setTerms] = useState(false);
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -91,8 +93,10 @@ export function CustomSignUp() {
   const onDetails = (ev: FormEvent) => { ev.preventDefault(); void run(async () => {
     if (!terms) throw new Error("Please agree to the terms to continue.");
     if (!pwOk) throw new Error(`Choose a stronger password of at least ${MIN_PW} characters.`);
-    const res = await signUp!.create({ emailAddress: email.trim(), password, firstName: first, lastName: rest.join(" ") || undefined });
-    if (res.missingFields.length) throw new Error(`Sign-up also needs: ${res.missingFields.join(", ").replace(/_/g, " ")}. Contact OCCUR support.`);
+    const res = await signUp!.create({ emailAddress: email.trim(), password, firstName: first, lastName: rest.join(" ") || undefined, ...(username.trim() ? { username: username.trim() } : {}) });
+    const missing = res.missingFields.filter((f) => f !== "email_address");
+    if (missing.includes("username")) { setNeedsUsername(true); throw new Error("Choose a username to continue. Use letters, numbers and underscores."); }
+    if (missing.length) throw new Error(`Sign-up also needs: ${missing.join(", ").replace(/_/g, " ")}. Contact OCCUR support.`);
     await res.prepareEmailAddressVerification({ strategy: "email_code" });
     setCode(""); restart(); setStep("verify");
   }); };
@@ -107,7 +111,8 @@ export function CustomSignUp() {
 
   const onInvite = (ev: FormEvent) => { ev.preventDefault(); void run(async () => {
     if (!pwOk) throw new Error(`Choose a stronger password of at least ${MIN_PW} characters.`);
-    const res = await signUp!.update({ password, firstName: first || undefined, lastName: rest.join(" ") || undefined });
+    const res = await signUp!.update({ password, firstName: first || undefined, lastName: rest.join(" ") || undefined, ...(username.trim() ? { username: username.trim() } : {}) });
+    if (res.status !== "complete" && res.missingFields.includes("username")) { setNeedsUsername(true); throw new Error("Choose a username to continue. Use letters, numbers and underscores."); }
     if (res.status === "complete" && res.createdSessionId) { await setActive!({ session: res.createdSessionId }); goHome(); return; }
     throw new Error("We could not finish setting up your account. Ask your company admin to send a new invitation.");
   }); };
@@ -170,6 +175,7 @@ export function CustomSignUp() {
           </div>
           <div><h1>Join your team</h1><p className="sub">Set a password to accept the invitation. Your company admin decides your role and sites.</p></div>
           <Field label="Your name" id="inv-name" icon="users" value={name} onChange={setName} autoComplete="name" required={false} />
+          {needsUsername && <Field label="Username" id="inv-user" icon="users" value={username} onChange={setUsername} autoComplete="username" hint="You can sign in with this or your email." />}
           <Field label="Create password" id="inv-pw" type="password" icon="lock" value={password} onChange={setPassword} autoComplete="new-password" placeholder={`At least ${MIN_PW} characters`} minLength={MIN_PW} />
           <PasswordMeter password={password} />
           {err}
@@ -193,6 +199,7 @@ export function CustomSignUp() {
           <Field label="Company name" id="reg-co" icon="building" value={company} onChange={setCompany} autoComplete="organization" />
         </div>
         <Field label="Work email" id="reg-email" type="email" value={email} onChange={setEmail} autoComplete="email" />
+        {needsUsername && <Field label="Username" id="reg-user" icon="users" value={username} onChange={setUsername} autoComplete="username" hint="You can sign in with this or your email." />}
         <Field label="Password" id="reg-pw" type="password" icon="lock" value={password} onChange={setPassword} autoComplete="new-password" placeholder={`At least ${MIN_PW} characters`} minLength={MIN_PW} />
         <PasswordMeter password={password} />
         <label className="cbx" htmlFor="reg-terms"><input id="reg-terms" type="checkbox" checked={terms} onChange={(e) => setTerms(e.target.checked)} />I agree to the terms of service and the data processing agreement</label>
