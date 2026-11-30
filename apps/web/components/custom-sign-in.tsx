@@ -1,7 +1,7 @@
 "use client";
 import { useState, type FormEvent } from "react";
 import { useSearchParams } from "next/navigation";
-import { useSignIn } from "@clerk/nextjs";
+import { useSignIn } from "@clerk/nextjs/legacy";
 import { Icon } from "@/lib/icon";
 import { AuthShell } from "@/components/auth/auth-shell";
 import { Field, OtpBoxes, PasswordMeter, strength } from "@/components/auth/fields";

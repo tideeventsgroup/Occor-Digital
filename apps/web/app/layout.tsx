@@ -11,18 +11,19 @@ export const metadata: Metadata = {
 export const viewport: Viewport = { width: "device-width", initialScale: 1, themeColor: "#32105C" };
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
-  const body = (
+  // Clerk 7 mounts its provider inside <body>.
+  let content: ReactNode = children;
+  if (authMode === "clerk") {
+    const { ClerkProvider } = await import("@clerk/nextjs");
+    content = <ClerkProvider>{children}</ClerkProvider>;
+  }
+  return (
     <html lang="en-GB">
       <head>
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" />
       </head>
-      <body>{children}</body>
+      <body>{content}</body>
     </html>
   );
-  if (authMode === "clerk") {
-    const { ClerkProvider } = await import("@clerk/nextjs");
-    return <ClerkProvider>{body}</ClerkProvider>;
-  }
-  return body;
 }
