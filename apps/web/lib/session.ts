@@ -16,7 +16,7 @@ interface Identity { userId: string; name: string; email?: string | null; getTok
 export const identity = cache(async (): Promise<Identity | null> => {
   if (authMode === "clerk") {
     const { auth, currentUser } = await import("@clerk/nextjs/server");
-    const a = await auth();
+    const a = await auth({ treatPendingAsSignedOut: false });
     if (!a.userId) return null;
     const u = await currentUser();
     return {

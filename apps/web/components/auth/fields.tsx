@@ -62,9 +62,12 @@ export function OtpBoxes({ value, onChange, onComplete, disabled, ok }: { value:
   );
 }
 
+/** Clerk's password policy for this instance asks for at least 15 characters. */
+export const MIN_PW = 15;
+
 /** Strength meter and rules from the design. Returns how many of the four rules pass. */
 export function strength(pw: string) {
-  const r = { len: pw.length >= 12, case: /[a-z]/.test(pw) && /[A-Z]/.test(pw), num: /\d/.test(pw), sym: /[^A-Za-z0-9]/.test(pw) };
+  const r = { len: pw.length >= MIN_PW, case: /[a-z]/.test(pw) && /[A-Z]/.test(pw), num: /\d/.test(pw), sym: /[^A-Za-z0-9]/.test(pw) };
   return { rules: r, score: Object.values(r).filter(Boolean).length };
 }
 export function PasswordMeter({ password }: { password: string }) {
@@ -74,7 +77,7 @@ export function PasswordMeter({ password }: { password: string }) {
     <div>
       <div className="meter4" data-s={password ? score : 0} aria-hidden="true"><i></i><i></i><i></i><i></i></div>
       <div className="rules" style={{ marginTop: 10 }}>
-        <span className={rules.len ? "ok" : ""}>12 or more characters</span><span className={rules.case ? "ok" : ""}>Upper and lower case</span>
+        <span className={rules.len ? "ok" : ""}>{MIN_PW} or more characters</span><span className={rules.case ? "ok" : ""}>Upper and lower case</span>
         <span className={rules.num ? "ok" : ""}>A number</span><span className={rules.sym ? "ok" : ""}>A symbol</span>
       </div>
       <p className="hint" aria-live="polite" style={{ marginTop: 6, fontSize: 12, color: "var(--ink-2)" }}>Strength: {label}</p>

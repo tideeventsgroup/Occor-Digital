@@ -15,7 +15,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
   let content: ReactNode = children;
   if (authMode === "clerk") {
     const { ClerkProvider } = await import("@clerk/nextjs");
-    content = <ClerkProvider>{children}</ClerkProvider>;
+    content = <ClerkProvider taskUrls={{ "choose-organization": "/no-organisation" }}>{children}</ClerkProvider>;
   }
   return (
     <html lang="en-GB">

@@ -1,22 +1,24 @@
+import "../sign-in/auth.css";
+import { AuthShell } from "@/components/auth/auth-shell";
+import { NoOrganisation } from "@/components/no-organisation";
+import { redirect } from "next/navigation";
 import { authMode } from "@/lib/env";
+import { identity } from "@/lib/session";
 
-export const metadata = { title: "No organisation" };
+export const metadata = { title: "Choose your company" };
 
 export default async function NoOrg() {
   if (authMode === "clerk") {
-    const { OrganizationList } = await import("@clerk/nextjs");
-    return (
-      <main className="content" style={{ display: "grid", placeItems: "center", minHeight: "100dvh" }}>
-        <OrganizationList hidePersonal afterSelectOrganizationUrl="/o/:slug" afterCreateOrganizationUrl="/o/:slug" />
-      </main>
-    );
+    if (!(await identity())) redirect("/sign-in");
+    return <NoOrganisation />;
   }
   return (
-    <main className="content" style={{ maxWidth: 560, margin: "10vh auto" }}>
-      <div className="card stack">
-        <h1 style={{ margin: 0 }}>You are not in an organisation yet</h1>
-        <p className="muted" style={{ margin: 0 }}>Ask your company admin to invite you to OCCUR. When they do, you will see your company here.</p>
+    <AuthShell help="Demo mode">
+      <div>
+        <h1>You are not in a company yet</h1>
+        <p className="sub">Ask your company admin to invite you to OCCUR. When they do, you will see your company here.</p>
       </div>
-    </main>
+      <a className="btn sec xl block" href="/sign-in">Back to sign in</a>
+    </AuthShell>
   );
 }

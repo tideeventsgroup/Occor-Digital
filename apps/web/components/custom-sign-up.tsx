@@ -1,0 +1,192 @@
+"use client";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useSearchParams } from "next/navigation";
+import { useClerk } from "@clerk/nextjs";
+import { useSignIn, useSignUp } from "@clerk/nextjs/legacy";
+import { Icon } from "@/lib/icon";
+import { AuthShell } from "@/components/auth/auth-shell";
+import { Field, MIN_PW, OtpBoxes, PasswordMeter, strength } from "@/components/auth/fields";
+
+type Step = "details" | "verify" | "invite" | "joining";
+
+function message(err: unknown): string {
+  const e = (err as { errors?: { longMessage?: string; message?: string }[] })?.errors?.[0];
+  return e?.longMessage || e?.message || "Something went wrong. Please try again.";
+}
+const Spinner = () => <span className="spin" aria-hidden="true"></span>;
+
+function useCountdown(start: number) {
+  const [left, setLeft] = useState(start);
+  useEffect(() => { if (left <= 0) return; const t = setTimeout(() => setLeft(left - 1), 1000); return () => clearTimeout(t); }, [left]);
+  return [left, () => setLeft(start)] as const;
+}
+
+/**
+ * Two doors into OCCUR, both built on Clerk's custom-flow hooks:
+ *  1. A new security company creates its account, verifies its email, and its first organisation is made for it.
+ *  2. An invited person (link carries __clerk_ticket) sees who invited them and sets a password.
+ */
+export function CustomSignUp() {
+  const clerk = useClerk();
+  const { isLoaded, signUp, setActive } = useSignUp();
+  const { signIn, setActive: setActiveSignIn } = useSignIn();
+  const params = useSearchParams();
+  const ticket = params.get("__clerk_ticket");
+  const inviteKind = params.get("__clerk_status");
+  const [step, setStep] = useState<Step>(ticket && inviteKind !== "sign_in" ? "invite" : "details");
+  const [name, setName] = useState("");
+  const [company, setCompany] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [terms, setTerms] = useState(false);
+  const [code, setCode] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [inviteEmail, setInviteEmail] = useState<string | null>(null);
+  const [secs, restart] = useCountdown(45);
+  const started = useRef(false);
+
+  const goHome = () => window.location.assign("/");
+
+  // An invitation for someone who already has an account: the ticket signs them straight in.
+  useEffect(() => {
+    if (!ticket || inviteKind !== "sign_in" || !signIn || started.current) return;
+    started.current = true; setStep("joining");
+    void (async () => {
+      try {
+        const res = await signIn.create({ strategy: "ticket", ticket });
+        if (res.status === "complete" && res.createdSessionId) { await setActiveSignIn!({ session: res.createdSessionId }); goHome(); }
+        else { setStep("details"); setError("We could not accept that invitation. Ask your company admin to send a new one."); }
+      } catch (e) { setStep("details"); setError(message(e)); }
+    })();
+  }, [ticket, inviteKind, signIn, setActiveSignIn]);
+
+  // An invitation for a new person: read the invited address from the ticket.
+  useEffect(() => {
+    if (!ticket || inviteKind === "sign_in" || inviteKind === "complete" || !signUp || started.current) return;
+    started.current = true;
+    void (async () => {
+      try { const res = await signUp.create({ strategy: "ticket", ticket }); setInviteEmail(res.emailAddress ?? null); }
+      catch (e) { setError(message(e)); }
+    })();
+  }, [ticket, inviteKind, signUp]);
+
+  async function run(fn: () => Promise<void>) {
+    if (!isLoaded || busy) return;
+    setBusy(true); setError(null);
+    try { await fn(); } catch (e) { setError(e instanceof Error && !(e as { errors?: unknown }).errors ? e.message : message(e)); }
+    finally { setBusy(false); }
+  }
+
+  const pwOk = password.length >= MIN_PW && strength(password).score >= 3;
+  const [first = "", ...rest] = name.trim().split(/\s+/);
+
+  /** Creates the company's organisation once the owner is signed in, then continues into the app. */
+  async function makeCompany() {
+    const org = await clerk.createOrganization({ name: company.trim() });
+    await clerk.setActive({ organization: org.id });
+    goHome();
+  }
+
+  const onDetails = (ev: FormEvent) => { ev.preventDefault(); void run(async () => {
+    if (!terms) throw new Error("Please agree to the terms to continue.");
+    if (!pwOk) throw new Error(`Choose a stronger password of at least ${MIN_PW} characters.`);
+    const res = await signUp!.create({ emailAddress: email.trim(), password, firstName: first, lastName: rest.join(" ") || undefined });
+    if (res.missingFields.length) throw new Error(`Sign-up also needs: ${res.missingFields.join(", ").replace(/_/g, " ")}. Contact OCCUR support.`);
+    await res.prepareEmailAddressVerification({ strategy: "email_code" });
+    setCode(""); restart(); setStep("verify");
+  }); };
+
+  const verify = (c: string) => void run(async () => {
+    const res = await signUp!.attemptEmailAddressVerification({ code: c });
+    if (res.status === "complete" && res.createdSessionId) { await setActive!({ session: res.createdSessionId }); await makeCompany(); return; }
+    setCode(""); throw new Error("That code did not work. Please try again.");
+  });
+
+  const resend = () => void run(async () => { await signUp!.prepareEmailAddressVerification({ strategy: "email_code" }); setCode(""); restart(); });
+
+  const onInvite = (ev: FormEvent) => { ev.preventDefault(); void run(async () => {
+    if (!pwOk) throw new Error(`Choose a stronger password of at least ${MIN_PW} characters.`);
+    const res = await signUp!.update({ password, firstName: first || undefined, lastName: rest.join(" ") || undefined });
+    if (res.status === "complete" && res.createdSessionId) { await setActive!({ session: res.createdSessionId }); goHome(); return; }
+    throw new Error("We could not finish setting up your account. Ask your company admin to send a new invitation.");
+  }); };
+
+  const err = <div aria-live="polite">{error && <p role="alert" className="err">{error}</p>}</div>;
+  const signInLink = <>Already using OCCUR? <a href="/sign-in">Sign in</a></>;
+
+  if (step === "joining") {
+    return (
+      <AuthShell help={signInLink}>
+        <span className="badge-ic"><Icon name="users" size={28} /></span>
+        <div><h1>Joining your team</h1><p className="sub">One moment while we accept your invitation.</p></div>
+        {err}
+      </AuthShell>
+    );
+  }
+
+  if (step === "verify") {
+    return (
+      <AuthShell help={<>Wrong email? <a href="#" onClick={(e) => { e.preventDefault(); setStep("details"); setError(null); }}>Start again</a></>}>
+        <span className="badge-ic env-anim"><Icon name="mail" size={28} /></span>
+        <div>
+          <h1>Check your inbox</h1>
+          <p className="sub">We sent a 6-digit code to <b style={{ color: "var(--ink)" }}>{email}</b>. Enter it to finish setting up {company || "your company"}.</p>
+        </div>
+        <OtpBoxes value={code} onChange={setCode} onComplete={verify} disabled={busy} />
+        {err}
+        <button type="button" className={`btn p xl block${busy ? " loading" : ""}`} disabled={!isLoaded || busy || code.length < 6} onClick={() => verify(code)}><Spinner /><span className="bl">Verify and continue</span></button>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 13 }}>
+          <span className="note">No email yet?</span>
+          <button type="button" className="btn g" disabled={secs > 0 || busy} onClick={resend}>{secs > 0 ? <>Resend in 0:{String(secs).padStart(2, "0")}</> : "Resend code"}</button>
+        </div>
+      </AuthShell>
+    );
+  }
+
+  if (step === "invite") {
+    return (
+      <AuthShell help={<>Already have an account? <a href="/sign-in">Sign in</a></>}>
+        <form onSubmit={onInvite} style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+          <div className="orgcard">
+            <span className="avatar" aria-hidden="true" style={{ background: "var(--brand-900)", color: "#fff" }}><Icon name="building" size={20} /></span>
+            <div style={{ minWidth: 0 }}>
+              <div className="note" style={{ fontSize: 12 }}>You have been invited to OCCUR</div>
+              <b style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{inviteEmail ?? "Checking your invitation…"}</b>
+            </div>
+          </div>
+          <div><h1>Join your team</h1><p className="sub">Set a password to accept the invitation. Your company admin decides your role and sites.</p></div>
+          <Field label="Your name" id="inv-name" icon="users" value={name} onChange={setName} autoComplete="name" required={false} />
+          <Field label="Create password" id="inv-pw" type="password" icon="lock" value={password} onChange={setPassword} autoComplete="new-password" placeholder={`At least ${MIN_PW} characters`} minLength={MIN_PW} />
+          <PasswordMeter password={password} />
+          {err}
+          <button type="submit" className={`btn p xl block${busy ? " loading" : ""}`} disabled={!isLoaded || busy || !inviteEmail}><Spinner /><span className="bl">Accept and join</span></button>
+          <p className="hint" style={{ fontSize: 12, color: "var(--ink-2)" }}>Not expecting this? Ignore this page and the invitation will lapse.</p>
+        </form>
+      </AuthShell>
+    );
+  }
+
+  return (
+    <AuthShell help={signInLink}>
+      <form onSubmit={onDetails} style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+        <div>
+          <span className="pill lav trial" style={{ display: "inline-flex" }}>14-day free trial · no card needed</span>
+          <h1 className="reg-h" style={{ marginTop: 14 }}>Set up your company</h1>
+          <p className="sub">You will be the account owner. Invite your team in the next step.</p>
+        </div>
+        <div className="fgrid" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+          <Field label="Your name" id="reg-name" icon="users" value={name} onChange={setName} autoComplete="name" />
+          <Field label="Company name" id="reg-co" icon="building" value={company} onChange={setCompany} autoComplete="organization" />
+        </div>
+        <Field label="Work email" id="reg-email" type="email" value={email} onChange={setEmail} autoComplete="email" />
+        <Field label="Password" id="reg-pw" type="password" icon="lock" value={password} onChange={setPassword} autoComplete="new-password" placeholder={`At least ${MIN_PW} characters`} minLength={MIN_PW} />
+        <PasswordMeter password={password} />
+        <label className="cbx" htmlFor="reg-terms"><input id="reg-terms" type="checkbox" checked={terms} onChange={(e) => setTerms(e.target.checked)} />I agree to the terms of service and the data processing agreement</label>
+        <div id="clerk-captcha" />
+        {err}
+        <button type="submit" className={`btn p xl block${busy ? " loading" : ""}`} disabled={!isLoaded || busy}><Spinner /><span className="bl">Create account</span></button>
+      </form>
+    </AuthShell>
+  );
+}

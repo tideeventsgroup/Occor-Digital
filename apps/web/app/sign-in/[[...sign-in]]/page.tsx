@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import { redirect } from "next/navigation";
 import "../auth.css";
 import { AuthShell } from "@/components/auth/auth-shell";
 import { CustomSignIn } from "@/components/custom-sign-in";
@@ -10,6 +11,8 @@ export const metadata = { title: "Sign in" };
 
 export default async function SignInPage() {
   if (authMode === "clerk") {
+    const { auth } = await import("@clerk/nextjs/server");
+    if ((await auth()).userId) redirect("/"); // already signed in
     return (
       <Suspense fallback={null}>
         <CustomSignIn title="Welcome back" />

@@ -4,7 +4,7 @@ import { useSearchParams } from "next/navigation";
 import { useSignIn } from "@clerk/nextjs/legacy";
 import { Icon } from "@/lib/icon";
 import { AuthShell } from "@/components/auth/auth-shell";
-import { Field, OtpBoxes, PasswordMeter, strength } from "@/components/auth/fields";
+import { Field, MIN_PW, OtpBoxes, PasswordMeter, strength } from "@/components/auth/fields";
 
 type Step = "password" | "code" | "forgot" | "sent" | "reset";
 type Factor = "email_code" | "totp" | "phone_code";
@@ -82,7 +82,7 @@ export function CustomSignIn({ title, message: intro }: { title: string; message
     setCode(""); setPassword(""); setConfirm(""); setStep("sent");
   }); };
 
-  const pwOk = password.length >= 12 && strength(password).score >= 3 && password === confirm;
+  const pwOk = password.length >= MIN_PW && strength(password).score >= 3 && password === confirm;
   const onReset = (ev: FormEvent) => { ev.preventDefault(); void run(async () => {
     if (code.length < 6) throw new Error("Enter the 6-digit code from your email.");
     if (password !== confirm) throw new Error("The two passwords do not match.");
@@ -145,7 +145,7 @@ export function CustomSignIn({ title, message: intro }: { title: string; message
         <form onSubmit={onReset} style={{ display: "flex", flexDirection: "column", gap: 18 }}>
           <div><h1>Choose a new password</h1><p className="sub">Enter the code we emailed to {email || "you"}, then a new password. Signing in again will end your other sessions.</p></div>
           <OtpBoxes value={code} onChange={setCode} disabled={busy || done} />
-          <Field label="New password" id="reset-pw" type="password" icon="lock" value={password} onChange={setPassword} autoComplete="new-password" placeholder="At least 12 characters" minLength={12} />
+          <Field label="New password" id="reset-pw" type="password" icon="lock" value={password} onChange={setPassword} autoComplete="new-password" placeholder={`At least ${MIN_PW} characters`} minLength={MIN_PW} />
           <PasswordMeter password={password} />
           <Field label="Confirm password" id="reset-pw2" type="password" icon="lock" value={confirm} onChange={setConfirm} autoComplete="new-password" />
           {status}
@@ -156,7 +156,7 @@ export function CustomSignIn({ title, message: intro }: { title: string; message
   }
 
   return (
-    <AuthShell>
+    <AuthShell help={<>New to OCCUR? <a href="/sign-up">Create a company account</a></>}>
       <form onSubmit={onPassword} style={{ display: "flex", flexDirection: "column", gap: 18 }}>
         <div><h1>{title}</h1><p className="sub">{intro ?? "Sign in with the email your company invited."}</p></div>
         <Field label="Work email" id="login-email" type="email" value={email} onChange={setEmail} autoComplete="email" />
