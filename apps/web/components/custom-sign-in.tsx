@@ -121,8 +121,8 @@ export function CustomSignIn({ title, message: intro }: { title: string; message
         {step === "forgot" ? (
           <form onSubmit={onForgot} className="stack" style={{ display: "flex", flexDirection: "column", gap: 18 }}>
             <span className="badge-ic"><Icon name="lock" size={28} /></span>
-            <div><h1>Forgot your password?</h1><p className="sub">Enter your work email and we will send a 6-digit code.</p></div>
-            <Field label="Work email" id="forgot-email" type="email" value={email} onChange={setEmail} autoComplete="email" />
+            <div><h1>Forgot your password?</h1><p className="sub">Enter your email or username and we will send a 6-digit code to the email on your account.</p></div>
+            <Field label="Email or username" id="forgot-email" value={email} onChange={setEmail} autoComplete="username" />
             {status}
             <button type="submit" className={`btn p xl block${busy ? " loading" : ""}`} disabled={!isLoaded || busy}><Spinner /><span className="bl">Send code</span></button>
             <button type="button" className="btn g block" onClick={() => to("password")}><Icon name="left" size={16} /> Back to sign in</button>
@@ -158,8 +158,8 @@ export function CustomSignIn({ title, message: intro }: { title: string; message
   return (
     <AuthShell help={<>New to OCCUR? <a href="/sign-up">Create a company account</a></>}>
       <form onSubmit={onPassword} style={{ display: "flex", flexDirection: "column", gap: 18 }}>
-        <div><h1>{title}</h1><p className="sub">{intro ?? "Sign in with the email your company invited."}</p></div>
-        <Field label="Work email" id="login-email" type="email" value={email} onChange={setEmail} autoComplete="email" />
+        <div><h1>{title}</h1><p className="sub">{intro ?? "Sign in with your username or the email your company invited."}</p></div>
+        <Field label="Email or username" id="login-email" value={email} onChange={setEmail} autoComplete="username" />
         <Field label="Password" id="login-pw" type="password" icon="lock" value={password} onChange={setPassword} autoComplete="current-password"
           aside={<a href="#" onClick={(e) => { e.preventDefault(); to("forgot"); }}>Forgot password?</a>} />
         {status}
