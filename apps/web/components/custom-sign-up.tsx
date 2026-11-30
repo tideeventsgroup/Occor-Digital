@@ -7,7 +7,7 @@ import { Icon } from "@/lib/icon";
 import { AuthShell } from "@/components/auth/auth-shell";
 import { Field, MIN_PW, OtpBoxes, PasswordMeter, strength } from "@/components/auth/fields";
 
-type Step = "details" | "verify" | "invite" | "joining";
+type Step = "details" | "verify" | "invite" | "joining" | "invalid";
 
 function message(err: unknown): string {
   const e = (err as { errors?: { longMessage?: string; message?: string }[] })?.errors?.[0];
@@ -56,8 +56,8 @@ export function CustomSignUp() {
       try {
         const res = await signIn.create({ strategy: "ticket", ticket });
         if (res.status === "complete" && res.createdSessionId) { await setActiveSignIn!({ session: res.createdSessionId }); goHome(); }
-        else { setStep("details"); setError("We could not accept that invitation. Ask your company admin to send a new one."); }
-      } catch (e) { setStep("details"); setError(message(e)); }
+        else { setStep("invalid"); setError("We could not accept that invitation."); }
+      } catch (e) { setStep("invalid"); setError(message(e)); }
     })();
   }, [ticket, inviteKind, signIn, setActiveSignIn]);
 
@@ -67,7 +67,7 @@ export function CustomSignUp() {
     started.current = true;
     void (async () => {
       try { const res = await signUp.create({ strategy: "ticket", ticket }); setInviteEmail(res.emailAddress ?? null); }
-      catch (e) { setError(message(e)); }
+      catch (e) { setStep("invalid"); setError(message(e)); }
     })();
   }, [ticket, inviteKind, signUp]);
 
@@ -114,6 +114,19 @@ export function CustomSignUp() {
 
   const err = <div aria-live="polite">{error && <p role="alert" className="err">{error}</p>}</div>;
   const signInLink = <>Already using OCCUR? <a href="/sign-in">Sign in</a></>;
+
+  if (step === "invalid") {
+    return (
+      <AuthShell help={signInLink}>
+        <span className="badge-ic"><Icon name="alert" size={28} /></span>
+        <div>
+          <h1>This invitation can&apos;t be used</h1>
+          <p className="sub">{error ?? "The link may have expired or already been used."} Ask your company admin to send you a new invitation.</p>
+        </div>
+        <a className="btn p xl block" href="/sign-in"><span className="bl">Go to sign in</span></a>
+      </AuthShell>
+    );
+  }
 
   if (step === "joining") {
     return (

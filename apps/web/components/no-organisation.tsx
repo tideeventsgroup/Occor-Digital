@@ -1,5 +1,5 @@
 "use client";
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { SignOutButton, useClerk, useOrganizationList } from "@clerk/nextjs";
 import { Icon } from "@/lib/icon";
 import { AuthShell } from "@/components/auth/auth-shell";
@@ -40,6 +40,13 @@ export function NoOrganisation() {
 
   const orgs = userMemberships.data ?? [];
   const invites = userInvitations.data ?? [];
+  // One company and nothing waiting: open it straight away.
+  const auto = useRef(false);
+  const only = orgs.length === 1 && !invites.length && !userInvitations.isLoading && !userMemberships.isLoading ? orgs[0] : undefined;
+  useEffect(() => {
+    if (only && !auto.current && !creating) { auto.current = true; void open(only.organization.id, only.organization.slug); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [only?.id]);
   const nothing = isLoaded && !orgs.length && !invites.length;
   const help = (
     <SignOutButton redirectUrl="/sign-in"><a href="#" onClick={(e) => e.preventDefault()}>Sign out</a></SignOutButton>
