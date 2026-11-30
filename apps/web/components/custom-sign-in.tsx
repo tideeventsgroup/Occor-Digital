@@ -119,7 +119,7 @@ export function CustomSignIn({ title, message: intro }: { title: string; message
     return (
       <AuthShell help={<>Remembered it? <a href="#" onClick={(e) => { e.preventDefault(); to("password"); }}>Sign in</a></>}>
         {step === "forgot" ? (
-          <form onSubmit={onForgot} className="stack" style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+          <form key="forgot" onSubmit={onForgot} className="stack" style={{ display: "flex", flexDirection: "column", gap: 18 }}>
             <span className="badge-ic"><Icon name="lock" size={28} /></span>
             <div><h1>Forgot your password?</h1><p className="sub">Enter your email or username and we will send a 6-digit code to the email on your account.</p></div>
             <Field label="Email or username" id="forgot-email" value={email} onChange={setEmail} autoComplete="username" />
@@ -128,7 +128,7 @@ export function CustomSignIn({ title, message: intro }: { title: string; message
             <button type="button" className="btn g block" onClick={() => to("password")}><Icon name="left" size={16} /> Back to sign in</button>
           </form>
         ) : (
-          <div style={{ display: "flex", flexDirection: "column", gap: 18 }} aria-live="polite">
+          <div key="sent" style={{ display: "flex", flexDirection: "column", gap: 18 }} aria-live="polite">
             <span className="badge-ic ok"><svg className="i draw" viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m5 12 5 5L20 7" /></svg></span>
             <div><h1>Check your inbox</h1><p className="sub">If an account exists for that email, a 6-digit code is on its way. Check spam if it has not arrived in 5 minutes.</p></div>
             <button type="button" className="btn p xl block" onClick={() => to("reset")}><span className="bl">Enter the code</span></button>
@@ -142,7 +142,7 @@ export function CustomSignIn({ title, message: intro }: { title: string; message
   if (step === "reset") {
     return (
       <AuthShell help={<>Need help? Contact your company admin.</>}>
-        <form onSubmit={onReset} style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+        <form key="reset" onSubmit={onReset} style={{ display: "flex", flexDirection: "column", gap: 18 }}>
           <div><h1>Choose a new password</h1><p className="sub">Enter the code we emailed to {email || "you"}, then a new password. Signing in again will end your other sessions.</p></div>
           <OtpBoxes value={code} onChange={setCode} disabled={busy || done} />
           <Field label="New password" id="reset-pw" type="password" icon="lock" value={password} onChange={setPassword} autoComplete="new-password" placeholder={`At least ${MIN_PW} characters`} minLength={MIN_PW} />
@@ -157,7 +157,7 @@ export function CustomSignIn({ title, message: intro }: { title: string; message
 
   return (
     <AuthShell help={<>New to OCCUR? <a href="/sign-up">Create a company account</a></>}>
-      <form onSubmit={onPassword} style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+      <form key="password" onSubmit={onPassword} style={{ display: "flex", flexDirection: "column", gap: 18 }}>
         <div><h1>{title}</h1><p className="sub">{intro ?? "Sign in with your username or the email your company invited."}</p></div>
         <Field label="Email or username" id="login-email" value={email} onChange={setEmail} autoComplete="username" />
         <Field label="Password" id="login-pw" type="password" icon="lock" value={password} onChange={setPassword} autoComplete="current-password"

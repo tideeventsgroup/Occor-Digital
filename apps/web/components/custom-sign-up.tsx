@@ -187,7 +187,7 @@ export function CustomSignUp() {
   if (step === "invite") {
     return (
       <AuthShell help={<>Already have an account? <a href="/sign-in">Sign in</a></>}>
-        <form onSubmit={onInvite} style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+        <form key="invite" onSubmit={onInvite} style={{ display: "flex", flexDirection: "column", gap: 18 }}>
           <div className="orgcard">
             <span className="avatar" aria-hidden="true" style={{ background: "var(--brand-900)", color: "#fff" }}><Icon name="building" size={20} /></span>
             <div style={{ minWidth: 0 }}>
@@ -220,7 +220,7 @@ export function CustomSignUp() {
   if (step === "login") {
     return (
       <AuthShell help={signInLink}>
-        <form onSubmit={onLogin} style={col} noValidate>
+        <form key="login" onSubmit={onLogin} style={col} noValidate>
           <Progress n={2} />
           {head(2, "Choose how you sign in", "Pick a username and a strong password. You can sign in with either your username or your email.")}
           <Field label="Username" id="reg-user" icon="users" value={username} onChange={setUsername} autoComplete="username" hint={USERNAME_HINT} />
@@ -238,7 +238,7 @@ export function CustomSignUp() {
   if (step === "company") {
     return (
       <AuthShell help={signInLink}>
-        <form onSubmit={onCompany} style={col} noValidate>
+        <form key="company" onSubmit={onCompany} style={col} noValidate>
           <Progress n={3} />
           {head(3, "Set up your company", "This is the company you will run in OCCUR. You will be the account owner and can invite your team next.")}
           <Field label="Company name" id="reg-co" icon="building" value={company} onChange={setCompany} autoComplete="organization" />
@@ -254,7 +254,7 @@ export function CustomSignUp() {
 
   return (
     <AuthShell help={signInLink}>
-      <form onSubmit={onYou} style={col} noValidate>
+      <form key="you" onSubmit={onYou} style={col} noValidate>
         <Progress n={1} />
         {head(1, "Create your OCCUR account", "Start with you. It takes about two minutes.")}
         <Field label="Your name" id="reg-name" icon="users" value={name} onChange={setName} autoComplete="name" />
