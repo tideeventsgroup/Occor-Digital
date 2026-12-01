@@ -85,6 +85,27 @@ const g = globalThis as unknown as { __occurDemo?: Store };
 const db = () => (g.__occurDemo ??= seed());
 export const resetDemo = () => { g.__occurDemo = seed(); };
 
+/**
+ * Clerk mode without Supabase: make the signed-in user's active Clerk company exist in the
+ * in-memory store so its pages open (empty) instead of 404ing. Idempotent. Resets on restart.
+ */
+export function provisionDemoOrg(o: { id: string; slug: string; name: string; userId: string; userName: string; email?: string | null; roles: RoleKey[] }) {
+  const s = db();
+  let org = s.orgs.find((x) => x.id === o.id || x.slug === o.slug);
+  if (!org) {
+    org = { id: o.id, slug: o.slug, name: o.name };
+    s.orgs.push(org);
+    s.branding[o.id] = { published: normalise({ displayName: o.name }), draft: null, version: 1, publishedAt: null, history: [] };
+    s.access[o.id] = {};
+  }
+  if (!s.members.some((m) => m.organisationId === org!.id && m.userId === o.userId)) {
+    s.members.push({
+      id: randomUUID(), organisationId: org.id, userId: o.userId, name: o.userName, email: o.email ?? null,
+      roles: o.roles.length ? o.roles : ["officer"], status: "active", siteIds: [],
+    });
+  }
+}
+
 class NotFound extends Error { constructor() { super("Not found"); this.name = "NotFound"; } }
 
 export function demoRepo(userId: string | null): Repository {
