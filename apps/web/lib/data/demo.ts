@@ -1,10 +1,12 @@
 import "server-only";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { normalise, OCCUR_DEFAULT, type BrandConfig } from "@occur/branding";
-import { can, canMove, entityByKey, permKey, type EntityDef, type PermissionKey, type RecordData, type RoleKey } from "@occur/permissions";
+import { can, canMove, entityByKey, permKey, scopeFor, type EntityDef, type PermissionKey, type RecordData, type RoleKey, type Target } from "@occur/permissions";
+import { welfareMoves } from "@occur/ops";
+import { recordTarget } from "../target";
 import { nextRef, seedRecords, type DemoRecord, type RecordStore } from "./demo-records";
 import type {
-  Amendment, AppAccess, AuditEvent, Book, Category, Entry, Member, Organisation, RecordRow, Repository, Review,
+  Amendment, AppAccess, Attachment, AuditEvent, Book, Category, Entry, Invitation, Member, Organisation, PortalData, RecordRow, Repository, Review,
 } from "./types";
 
 /**
@@ -23,12 +25,19 @@ interface Store extends RecordStore {
   branding: Record<string, { published: BrandConfig; draft: BrandConfig | null; version: number; publishedAt: string | null; history: { version: number; publishedAt: string; publishedBy: string | null; config: BrandConfig }[] }>;
   access: Record<string, AppAccess>;
   audit: (AuditEvent & { orgId: string })[];
+  caseAssignments: { orgId: string; caseId: string; membershipId: string }[];
+  attachments: (Attachment & { orgId: string; bytes: Uint8Array; uploadedBy: string })[];
+  invitations: (Invitation & { orgId: string; token: string })[];
+  /** Bumped on every write; live screens refresh when it moves. */
+  version: number;
 }
 
 export const DEMO_PEOPLE = [
   { userId: "user_morag", name: "Morag Fraser", role: "Company admin", org: "northgate" },
   { userId: "user_callum", name: "Callum Reid", role: "Supervisor, Merchant Square", org: "northgate" },
   { userId: "user_aisha", name: "Aisha Khan", role: "Security officer, Merchant Square", org: "northgate" },
+  { userId: "user_ines", name: "Ines Murray", role: "Investigator, one case assigned", org: "northgate" },
+  { userId: "user_lorna", name: "Lorna Bain", role: "Client, Merchant Square Management", org: "northgate" },
   { userId: "user_dana", name: "Dana Price", role: "Company admin", org: "raven" },
 ] as const;
 
@@ -42,11 +51,13 @@ function seed(): Store {
       { id: R, slug: "raven", name: "Raven Security" },
     ],
     members: [
-      { id: "m1", organisationId: N, userId: "user_morag", name: "Morag Fraser", email: "morag@northgate.example", roles: ["company_admin"], status: "active", siteIds: [] },
-      { id: "m2", organisationId: N, userId: "user_callum", name: "Callum Reid", email: "callum@northgate.example", roles: ["supervisor"], status: "active", siteIds: ["site_msq"] },
-      { id: "m3", organisationId: N, userId: "user_aisha", name: "Aisha Khan", email: "aisha@northgate.example", roles: ["officer"], status: "active", siteIds: ["site_msq"] },
-      { id: "m4", organisationId: N, userId: "user_ross", name: "Ross Gallagher", email: "ross@northgate.example", roles: ["officer"], status: "active", siteIds: ["site_hpo"] },
-      { id: "m5", organisationId: R, userId: "user_dana", name: "Dana Price", email: "dana@raven.example", roles: ["company_admin"], status: "active", siteIds: [] },
+      { id: "m1", organisationId: N, userId: "user_morag", name: "Morag Fraser", email: "morag@northgate.example", roles: ["company_admin"], status: "active", siteIds: [], caseIds: [] },
+      { id: "m2", organisationId: N, userId: "user_callum", name: "Callum Reid", email: "callum@northgate.example", roles: ["supervisor"], status: "active", siteIds: ["site_msq"], caseIds: [] },
+      { id: "m3", organisationId: N, userId: "user_aisha", name: "Aisha Khan", email: "aisha@northgate.example", roles: ["officer"], status: "active", siteIds: ["site_msq"], caseIds: [] },
+      { id: "m4", organisationId: N, userId: "user_ross", name: "Ross Gallagher", email: "ross@northgate.example", roles: ["officer"], status: "active", siteIds: ["site_hpo"], caseIds: [] },
+      { id: "m6", organisationId: N, userId: "user_ines", name: "Ines Murray", email: "ines@northgate.example", roles: ["investigator"], status: "active", siteIds: [], caseIds: [] },
+      { id: "m7", organisationId: N, userId: "user_lorna", name: "Lorna Bain", email: "lorna@merchantsquare.example", roles: ["client_user"], status: "active", siteIds: [], clientId: "cli_msq", caseIds: [] },
+      { id: "m5", organisationId: R, userId: "user_dana", name: "Dana Price", email: "dana@raven.example", roles: ["company_admin"], status: "active", siteIds: [], caseIds: [] },
     ],
     books: [
       { id: "book_msq", orgId: N, siteId: "site_msq", siteName: "Merchant Square Retail", name: "Main entrance book", nextEntryNo: 1, lastChain: null },
@@ -62,6 +73,8 @@ function seed(): Store {
       },
     },
     access: { [N]: {}, [R]: {} },
+    caseAssignments: [{ orgId: N, caseId: "case_thefts", membershipId: "m6" }],
+    attachments: [], invitations: [], version: 1,
     ...seedRecords(N, R),
   };
   const day = (h: number, m: number) => { const d = new Date(); d.setHours(h, m, 0, 0); return d.toISOString(); };
@@ -84,6 +97,28 @@ function seed(): Store {
 const g = globalThis as unknown as { __occurDemo?: Store };
 const db = () => (g.__occurDemo ??= seed());
 export const resetDemo = () => { g.__occurDemo = seed(); };
+/** Live updates in demo mode: the store version moves on every write. */
+export const demoVersion = () => db().version;
+
+/** Demo stand-in for Clerk's invitation email: opening the link joins the organisation as the invited person. */
+export function acceptDemoInvitation(token: string): { userId: string; orgSlug: string } | null {
+  const s = db();
+  const inv = s.invitations.find((i) => i.token === token && i.status === "pending");
+  if (!inv) return null;
+  const userId = `user_${inv.email.split("@")[0]!.replace(/[^a-z0-9]/gi, "").toLowerCase()}_${inv.id.slice(0, 4)}`;
+  const emp = inv.employeeId ? (s.records.employees ?? []).find((x) => x.id === inv.employeeId && x.orgId === inv.orgId) : undefined;
+  const name = emp ? String(emp.data.full_name) : inv.email.split("@")[0]!;
+  s.members.push({ id: randomUUID(), organisationId: inv.orgId, userId, name, email: inv.email, roles: inv.roles, status: "active", siteIds: inv.siteIds, clientId: inv.clientId ?? null, caseIds: [] });
+  if (emp) emp.data.user_id = userId;
+  inv.status = "accepted"; inv.acceptedAt = new Date().toISOString();
+  const prev = s.audit.filter((a) => a.orgId === inv.orgId).at(-1)?.hash ?? "";
+  s.audit.push({ id: randomUUID(), orgId: inv.orgId, action: "invitations.accepted", actor: name, recordType: "invitations", recordId: inv.id, createdAt: inv.acceptedAt, hash: sha(prev + inv.id) });
+  s.version++;
+  return { userId, orgSlug: s.orgs.find((o) => o.id === inv.orgId)!.slug };
+}
+
+/** Demo personas plus anyone who joined through an invitation. */
+export const demoUserExists = (userId: string) => db().members.some((m) => m.userId === userId && m.status === "active");
 
 /**
  * Clerk mode without Supabase: make the signed-in user's active Clerk company exist in the
@@ -109,12 +144,19 @@ export function provisionDemoOrg(o: { id: string; slug: string; name: string; us
 class NotFound extends Error { constructor() { super("Not found"); this.name = "NotFound"; } }
 
 export function demoRepo(userId: string | null): Repository {
-  const me = (orgId: string) => db().members.find((m) => m.organisationId === orgId && m.userId === userId && m.status === "active") ?? null;
-  const actorFor = (orgId: string) => { const m = me(orgId); return m ? { userId: m.userId, roles: m.roles, siteIds: m.siteIds, status: m.status } : null; };
-  const allow = (orgId: string, p: PermissionKey, t: { siteId?: string; authorId?: string } = {}) => {
+  /** Client users reach their client's sites; investigators their assigned cases. */
+  const derive = (m: Member): Member => ({
+    ...m,
+    siteIds: m.clientId ? (db().records.sites ?? []).filter((x) => x.orgId === m.organisationId && x.data.client_id === m.clientId).map((x) => x.id) : m.siteIds,
+    caseIds: db().caseAssignments.filter((a) => a.orgId === m.organisationId && a.membershipId === m.id).map((a) => a.caseId),
+  });
+  const me = (orgId: string) => { const m = db().members.find((x) => x.organisationId === orgId && x.userId === userId && x.status === "active"); return m ? derive(m) : null; };
+  const actorFor = (orgId: string) => { const m = me(orgId); return m ? { userId: m.userId, roles: m.roles, siteIds: m.siteIds, caseIds: m.caseIds, status: m.status } : null; };
+  const allow = (orgId: string, p: PermissionKey, t: Target = {}) => {
     if (!can(actorFor(orgId), p, t)) throw new NotFound();
   };
   const audit = (orgId: string, action: string, recordType?: string, recordId?: string) => {
+    db().version++;
     const prev = db().audit.filter((a) => a.orgId === orgId).at(-1)?.hash ?? "";
     const createdAt = new Date().toISOString();
     db().audit.push({ id: randomUUID(), orgId, action, actor: me(orgId)?.name ?? "System", recordType, recordId, createdAt, hash: sha(prev + action + (recordId ?? "") + createdAt) });
@@ -132,8 +174,8 @@ export function demoRepo(userId: string | null): Repository {
       return db().orgs.filter((o) => ids.includes(o.id));
     },
     async orgBySlug(slug) { return db().orgs.find((o) => o.slug === slug) ?? null; },
-    async membership(orgId, uid) { return db().members.find((m) => m.organisationId === orgId && m.userId === uid) ?? null; },
-    async members(orgId) { allow(orgId, "users.manage"); return db().members.filter((m) => m.organisationId === orgId); },
+    async membership(orgId, uid) { const m = db().members.find((x) => x.organisationId === orgId && x.userId === uid); return m ? derive(m) : null; },
+    async members(orgId) { allow(orgId, "users.manage"); return db().members.filter((m) => m.organisationId === orgId).map(derive); },
     async sites(orgId) {
       const a = actorFor(orgId);
       return (db().records.sites ?? []).filter((x) => x.orgId === orgId && !x.archived && can(a, "sites.read", { siteId: x.id }))
@@ -254,7 +296,7 @@ export function demoRepo(userId: string | null): Repository {
     async createRecord(orgId, entity, { siteId, data, status }) {
       const e = ent(entity);
       if (e.siteScoped && !rows(ent("sites")).some((x) => x.id === siteId && x.orgId === orgId)) throw new Error("Choose a site.");
-      allow(orgId, permKey(e, "create"), { siteId: e.siteScoped ? siteId ?? undefined : undefined, authorId: userId ?? undefined });
+      allow(orgId, permKey(e, "create"), target(e, { id: "new", siteId: e.siteScoped ? siteId : null, createdBy: userId ?? "", data }));
       checkRefs(e, orgId, data);
       const now = new Date().toISOString();
       const full: RecordData = {};
@@ -316,11 +358,146 @@ export function demoRepo(userId: string | null): Repository {
       r.data.clock_out = new Date().toISOString(); r.status = "submitted"; r.updatedAt = r.data.clock_out;
       audit(orgId, "time_entries.status", "time_entries", r.id);
     },
+
+    async caseTeam(orgId, caseId) {
+      const e = ent("cases");
+      const c = rows(e).find((x) => x.id === caseId && x.orgId === orgId);
+      if (!c || !can(actorFor(orgId), permKey(e, "read"), target(e, c))) throw new NotFound();
+      const ids = db().caseAssignments.filter((a) => a.orgId === orgId && a.caseId === caseId).map((a) => a.membershipId);
+      return db().members.filter((m) => ids.includes(m.id)).map(derive);
+    },
+    async investigators(orgId) {
+      allow(orgId, "cases.assign");
+      return db().members.filter((m) => m.organisationId === orgId && m.status === "active" && m.roles.includes("investigator")).map(derive);
+    },
+    async setCaseAssignment(orgId, caseId, membershipId, assigned) {
+      allow(orgId, "cases.assign");
+      if (!rows(ent("cases")).some((x) => x.id === caseId && x.orgId === orgId) || !db().members.some((m) => m.id === membershipId && m.organisationId === orgId)) throw new NotFound();
+      const list = db().caseAssignments;
+      const i = list.findIndex((a) => a.orgId === orgId && a.caseId === caseId && a.membershipId === membershipId);
+      if (assigned && i < 0) list.push({ orgId, caseId, membershipId });
+      if (!assigned && i >= 0) list.splice(i, 1);
+      audit(orgId, `cases.${assigned ? "assigned" : "unassigned"}`, "cases", caseId);
+    },
+
+    async attachments(orgId, entity, recordId) {
+      const e = ent(entity);
+      const r = rows(e).find((x) => x.id === recordId && x.orgId === orgId);
+      if (!e.files || !r || !can(actorFor(orgId), permKey(e, "read"), target(e, r))) return [];
+      return db().attachments.filter((a) => a.orgId === orgId && a.entity === entity && a.recordId === recordId).map(pubAtt);
+    },
+    async addAttachment(orgId, f) {
+      const e = ent(f.entity);
+      const r = rows(e).find((x) => x.id === f.recordId && x.orgId === orgId);
+      const a = actorFor(orgId);
+      if (!e.files || !r || !can(a, permKey(e, "read"), target(e, r)) || !a || (!scopeFor(a, permKey(e, "create")) && !scopeFor(a, permKey(e, "manage")))) throw new NotFound();
+      const row = {
+        id: randomUUID(), orgId, entity: f.entity, recordId: f.recordId, fileName: f.fileName, contentType: f.contentType, sizeBytes: f.bytes.byteLength,
+        sha256: f.sha256, scanStatus: f.scan.status, scanner: f.scan.scanner, uploadedBy: userId!, uploadedByName: me(orgId)?.name ?? null,
+        createdAt: new Date().toISOString(), bytes: f.bytes,
+      } satisfies Store["attachments"][number];
+      db().attachments.push(row);
+      audit(orgId, "attachments.uploaded", f.entity, f.recordId);
+      return pubAtt(row);
+    },
+    async openAttachment(orgId, id) {
+      const at = db().attachments.find((x) => x.id === id && x.orgId === orgId);
+      if (!at || at.scanStatus !== "clean") return null;
+      const e = ent(at.entity);
+      const r = rows(e).find((x) => x.id === at.recordId && x.orgId === orgId);
+      if (!r || !can(actorFor(orgId), permKey(e, "read"), target(e, r))) return null;
+      audit(orgId, "attachments.downloaded", at.entity, at.recordId);
+      return { attachment: pubAtt(at), bytes: at.bytes };
+    },
+
+    async invitations(orgId) {
+      allow(orgId, "users.manage");
+      return db().invitations.filter((i) => i.orgId === orgId).map(({ orgId: _o, token, ...i }) => ({ ...i, demoLink: i.status === "pending" ? `/invite/${token}` : null }))
+        .sort((x, y) => y.createdAt.localeCompare(x.createdAt));
+    },
+    async createInvitation(orgId, input) {
+      allow(orgId, "users.manage");
+      const email = input.email.trim().toLowerCase();
+      if (db().invitations.some((i) => i.orgId === orgId && i.status === "pending" && i.email === email)) throw new Error("There is already a pending invitation for that email.");
+      if (input.roles.includes("owner") && !me(orgId)?.roles.includes("owner")) throw new Error("Only an owner can invite another owner.");
+      if (input.employeeId && !(db().records.employees ?? []).some((x) => x.id === input.employeeId && x.orgId === orgId)) throw new NotFound();
+      const row = { id: randomUUID(), orgId, token: randomBytes(18).toString("base64url"), email, roles: input.roles, siteIds: input.siteIds, clientId: input.clientId ?? null,
+        employeeId: input.employeeId ?? null, status: "pending" as const, invitedByName: me(orgId)?.name ?? null, createdAt: new Date().toISOString(), acceptedAt: null };
+      db().invitations.push(row);
+      audit(orgId, "invitations.sent", "invitations", row.id);
+      const { orgId: _o, token, ...pub } = row;
+      return { ...pub, demoLink: `/invite/${token}` };
+    },
+    async revokeInvitation(orgId, id) {
+      allow(orgId, "users.manage");
+      const i = db().invitations.find((x) => x.id === id && x.orgId === orgId && x.status === "pending");
+      if (!i) throw new NotFound();
+      i.status = "revoked";
+      audit(orgId, "invitations.revoked", "invitations", id);
+    },
+
+    async portal(orgId): Promise<PortalData> {
+      const m = me(orgId);
+      if (!m?.clientId) throw new NotFound();
+      allow(orgId, "client.portal.read");
+      const client = (db().records.clients ?? []).find((x) => x.id === m.clientId && x.orgId === orgId);
+      if (!client) throw new NotFound();
+      const sites = (db().records.sites ?? []).filter((x) => x.orgId === orgId && !x.archived && x.data.client_id === m.clientId);
+      const ids = new Set(sites.map((x) => x.id));
+      const since = (days: number) => new Date(Date.now() - days * 864e5).toISOString();
+      const incidents = (db().records.incidents ?? []).filter((x) => x.orgId === orgId && !x.archived && ids.has(x.siteId ?? "") && String(x.data.occurred_at) > since(90));
+      const hours = (db().records.time_entries ?? []).filter((x) => x.orgId === orgId && ids.has(x.siteId ?? "") && x.status === "approved" && String(x.data.clock_in) > since(30) && x.data.clock_out)
+        .reduce((h, x) => h + (new Date(String(x.data.clock_out)).getTime() - new Date(String(x.data.clock_in)).getTime()) / 36e5 - Number(x.data.break_minutes ?? 0) / 60, 0);
+      return {
+        client: { id: client.id, name: String(client.data.name) },
+        sites: sites.map((x) => ({ id: x.id, name: String(x.data.name), address: (x.data.address as string) ?? null })).sort((a, b) => a.name.localeCompare(b.name)),
+        incidents: incidents.sort((a, b) => String(b.data.occurred_at).localeCompare(String(a.data.occurred_at))).map((x) => ({
+          id: x.id, reference: x.reference ?? null, siteId: x.siteId!, category: String(x.data.category), severity: String(x.data.severity),
+          occurredAt: String(x.data.occurred_at), status: x.status ?? "open", summary: (x.data.client_summary as string) ?? null,
+        })),
+        enquiries: (db().records.enquiries ?? []).filter((x) => x.orgId === orgId && !x.archived && x.data.client_id === m.clientId).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+          .map((x) => ({ id: x.id, reference: x.reference ?? null, subject: String(x.data.subject), body: String(x.data.body), answer: (x.data.answer as string) ?? null, status: x.status ?? "open", createdAt: x.createdAt })),
+        stats: {
+          hours30d: Math.round(hours * 100) / 100,
+          patrols30d: (db().records.patrol_tours ?? []).filter((x) => x.orgId === orgId && ids.has(x.siteId ?? "") && x.status === "completed" && String(x.data.started_at) > since(30)).length,
+          incidents30d: incidents.filter((x) => String(x.data.occurred_at) > since(30)).length,
+        },
+      };
+    },
+    async raiseEnquiry(orgId, subject, body) {
+      const m = me(orgId);
+      if (!m?.clientId) throw new NotFound();
+      allow(orgId, "client.portal.enquire");
+      if (!subject.trim() || !body.trim()) throw new Error("Add a subject and the details.");
+      const now = new Date().toISOString();
+      const row: DemoRecord = {
+        id: randomUUID(), entity: "enquiries", orgId, siteId: null, reference: nextRef(db(), orgId, "ENQ"), status: "open", archived: false, createdBy: userId!, createdAt: now, updatedAt: now,
+        data: { client_id: m.clientId, subject: subject.trim().slice(0, 500), body: body.trim().slice(0, 20000), answer: null },
+      };
+      (db().records.enquiries ??= []).push(row);
+      audit(orgId, "enquiries.created", "enquiries", row.id);
+      return row.reference!;
+    },
+
+    async changeCursor(orgId) { return me(orgId) ? String(db().version) : "0"; },
+    async runWelfareEscalation(orgId) {
+      const list = (db().records.welfare_checks ?? []).filter((x) => x.orgId === orgId && !x.archived);
+      const moves = welfareMoves(list.map((x) => ({ id: x.id, status: x.status, dueAt: String(x.data.due_at), answeredAt: (x.data.answered_at as string) ?? null })));
+      for (const mv of moves) {
+        const r = list.find((x) => x.id === mv.id)!;
+        r.status = mv.to; r.updatedAt = new Date().toISOString();
+        const prev = db().audit.filter((a) => a.orgId === orgId).at(-1)?.hash ?? "";
+        db().audit.push({ id: randomUUID(), orgId, action: "welfare_checks.status", actor: "System", recordType: "welfare_checks", recordId: r.id, createdAt: r.updatedAt, hash: sha(prev + r.id + mv.to) });
+        db().version++;
+      }
+      return moves.length;
+    },
   };
 
   function ent(key: string): EntityDef { const e = entityByKey(key); if (!e) throw new NotFound(); return e; }
   function rows(e: EntityDef) { return db().records[e.key] ?? []; }
-  function target(e: EntityDef, r: DemoRecord) { return { siteId: e.key === "sites" ? r.id : e.siteScoped ? r.siteId ?? undefined : undefined, authorId: r.createdBy }; }
+  function target(e: EntityDef, r: { id: string; siteId?: string | null; createdBy: string; data: RecordData }) { return recordTarget(e, r, casesFrom); }
+  function casesFrom(entity: string, field: string, id: string) { return (db().records[entity] ?? []).filter((x) => x.data[field] === id).map((x) => x.id); }
   function mine(e: EntityDef, orgId: string, id: string, action: "manage") {
     const r = rows(e).find((x) => x.id === id && x.orgId === orgId);
     if (!r) throw new NotFound();
@@ -333,6 +510,7 @@ export function demoRepo(userId: string | null): Repository {
       if (!(db().records[f.ref!] ?? []).some((x) => x.id === data[f.key] && x.orgId === orgId)) throw new Error(`Choose ${f.label.toLowerCase()} from the list.`);
     }
   }
+  function pubAtt({ orgId: _o, bytes: _b, uploadedBy: _u, ...a }: Store["attachments"][number]): Attachment { return a; }
   function out({ orgId: _o, ...r }: DemoRecord): RecordRow {
     return { ...r, data: { ...r.data }, createdByName: db().members.find((m) => m.organisationId === _o && m.userId === r.createdBy)?.name ?? null };
   }

@@ -35,3 +35,26 @@ describe("rolesFromClerk()", () => {
     expect(rolesFromClerk("org:supervisor", ["investigator", "nonsense"])).toEqual(["supervisor", "investigator"]);
   });
 });
+
+describe("case and client scope", () => {
+  const inv = { userId: "u_inv", roles: ["investigator"] as const, siteIds: [], caseIds: ["case1"], status: "active" as const };
+  it("investigators see only cases assigned to them", () => {
+    expect(can(inv, "cases.read")).toBe(true); // page gate
+    expect(can(inv, "cases.read", { caseIds: ["case1"] })).toBe(true);
+    expect(can(inv, "cases.read", { caseIds: ["case2"] })).toBe(false);
+    expect(can(inv, "evidence.create", { caseIds: ["case1"] })).toBe(true);
+    expect(can(inv, "incidents.read", { siteId: "s1", authorId: "x", caseIds: [] })).toBe(false);
+    expect(can(inv, "incidents.read", { siteId: "s1", authorId: "x", caseIds: ["case1"] })).toBe(true);
+  });
+  it("case scope never widens to a record with no case link", () => {
+    expect(can(inv, "occurrence.read", { siteId: "s1" })).toBe(false);
+    expect(can(inv, "cases.assign")).toBe(false);
+  });
+  it("client users only reach their client's sites", () => {
+    const cu = { userId: "u_c", roles: ["client_user"] as const, siteIds: ["s1"], status: "active" as const };
+    expect(can(cu, "client.portal.read")).toBe(true);
+    expect(can(cu, "sites.read", { siteId: "s1" })).toBe(true);
+    expect(can(cu, "sites.read", { siteId: "s2" })).toBe(false);
+    expect(can(cu, "incidents.read")).toBe(false);
+  });
+});

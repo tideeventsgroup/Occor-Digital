@@ -32,6 +32,8 @@ const STATIC = {
   "occurrence.book.manage": { label: "Manage occurrence books", grant: { ...MGMT, supervisor: "site" } },
 
   "client.portal.read": { label: "Use the client portal", grant: { client_admin: "client", client_user: "client" } },
+  "client.portal.enquire": { label: "Raise enquiries from the client portal", grant: { client_admin: "client", client_user: "client" } },
+  "cases.assign": { label: "Choose who investigates a case", grant: MGMT },
   "reports.run": { label: "Run reports and analytics", grant: { ...MGMT, supervisor: "site", investigator: "case" } },
   "attendance.clock": { label: "Clock in and out", grant: { ...MGMT, supervisor: "site", officer: "site" } },
 } satisfies Record<string, { label: string; grant: Grant }>;
@@ -54,14 +56,18 @@ export const PERMISSIONS = Object.keys(CATALOGUE);
 export interface Actor {
   userId: string;
   roles: readonly RoleKey[];
-  /** Site ids the actor is currently assigned to. */
+  /** Site ids the actor is currently assigned to (for client users: their client's sites). */
   siteIds: readonly string[];
+  /** Investigation cases the actor is assigned to ("case" scope). */
+  caseIds?: readonly string[];
   status?: "active" | "suspended" | "deactivated";
 }
 
 export interface Target {
   siteId?: string | null;
   authorId?: string | null;
+  /** Cases the record belongs to. A case-scoped grant needs one of them to be assigned to the actor. */
+  caseIds?: readonly string[] | null;
 }
 
 /** The widest scope any of the actor's roles grants for a permission, or null. */
@@ -85,10 +91,13 @@ export function can(actor: Actor | null | undefined, key: PermissionKey, target:
   return actor.roles.some((r) => {
     const s = grant[r];
     if (!s) return false;
-    if (s === "org" || s === "client") return true;
-    if (s === "site") return target.siteId == null ? true : actor.siteIds.includes(target.siteId);
+    if (s === "org") return true;
+    if (s === "site" || s === "client") return target.siteId == null ? true : actor.siteIds.includes(target.siteId);
     if (s === "own") return target.authorId == null ? true : target.authorId === actor.userId;
-    return false; // "case" scope needs case assignments (Investigations module)
+    // "case": only records linked to a case assigned to the actor. With no record (a menu or page gate) it is allowed;
+    // a record target that carries no case link is refused, so case scope never widens to a site or author.
+    if (target.caseIds != null) return target.caseIds.some((c) => actor.caseIds?.includes(c) ?? false);
+    return target.siteId == null && target.authorId == null;
   });
 }
 

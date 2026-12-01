@@ -1,9 +1,11 @@
 import { notFound } from "next/navigation";
 import { can, ENTITIES, permKey } from "@occur/permissions";
 import { dateTime } from "@/lib/format";
+import { recordTarget } from "@/lib/target";
 import { base, entityContext, lookupsFor, show, statusPill, titleOf } from "@/lib/records";
 import { ActionForm, Submit } from "@/components/forms";
 import { RecordFields } from "@/components/record-fields";
+import { RecordExtras } from "@/components/record-extras";
 import { setArchived, setStatus, updateRecord } from "../../actions";
 
 export default async function RecordPage({ params, searchParams }: { params: Promise<{ org: string; key: string; entity: string; id: string }>; searchParams: Promise<{ saved?: string; moved?: string }> }) {
@@ -14,7 +16,7 @@ export default async function RecordPage({ params, searchParams }: { params: Pro
   if (!row) notFound();
   const actorCan = (p: string) => can(v.actor, p);
   const lookups = await lookupsFor(v.org.id, e, actorCan);
-  const tgt = { siteId: e.key === "sites" ? row.id : e.siteScoped ? row.siteId ?? undefined : undefined, authorId: row.createdBy };
+  const tgt = recordTarget(e, row);
   const canManage = can(v.actor, permKey(e, "manage"), tgt);
   const st = statusPill(e, row.status);
   const moves = canManage ? (e.statuses?.find((s) => s.key === row.status)?.to ?? []).map((k) => e.statuses!.find((s) => s.key === k)!) : [];
@@ -63,6 +65,8 @@ export default async function RecordPage({ params, searchParams }: { params: Pro
               {row.updatedAt !== row.createdAt && <><dt>Last changed</dt><dd>{dateTime(row.updatedAt)}</dd></>}
             </dl>
           </section>
+
+          <RecordExtras org={org} moduleKey={key} e={e} row={row} v={v} />
 
           {related.filter((x) => x.rows.length > 0 || can(v.actor, permKey(x.re, "create"))).map(({ re, f, rows }) => (
             <section className="card" key={`${re.key}-${f.key}`} aria-label={re.plural}>

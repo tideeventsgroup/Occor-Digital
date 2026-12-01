@@ -19,6 +19,7 @@ export default async function OrgLayout({ children, params }: { children: ReactN
   const apps = appsFor(v.actor.roles, await r.appAccess(v.org.id));
   const has = (k: string) => apps.some((a) => a.key === k);
   const base = `/o/${org}`;
+  const clientOnly = v.member.roles.every((x) => x.startsWith("client_"));
 
   return (
     <>
@@ -29,6 +30,8 @@ export default async function OrgLayout({ children, params }: { children: ReactN
           <a className="launcher" href={base} aria-label="All applications"><Icon name="grid" size={24} /></a>
           <RailLink href={base} exact icon="home" label="Home" />
           {has("occurrence") && can(v.actor, "occurrence.read") && <RailLink href={`${base}/occurrence`} icon="m-occurrence" label="Occurrence" />}
+          {!clientOnly && <RailLink href={`${base}/alerts`} icon="bell" label="Alerts" />}
+          {can(v.actor, "client.portal.read") && <RailLink href={`${base}/portal`} icon="building" label="Portal" />}
           {has("control") && <RailLink href={`${base}/control`} icon="m-control" label="Control" />}
           {authMode === "clerk" ? (
             <ClerkSignOut />

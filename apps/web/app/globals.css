@@ -196,3 +196,33 @@ table.t td a { color: var(--link); font-weight: 600; }
 /* The organisation name uses the brand primary, which can be too dark on a dark background. */
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .topbar .brand { color: var(--link); } }
 :root[data-theme="dark"] .topbar .brand { color: var(--link); }
+
+/* ---------- v0.3: files, rota grid, alerts, portal, live ---------- */
+.files { list-style: none; margin: 0 0 14px; padding: 0; }
+.files li { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line-2); }
+.files a { color: var(--link); font-weight: 600; }
+.live { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--success); }
+.live::before { content: ""; width: 8px; height: 8px; border-radius: 999px; background: currentColor; }
+.live.off { color: var(--ink-3); }
+.rota { width: 100%; border-collapse: separate; border-spacing: 0; min-width: 980px; }
+.rota th, .rota td { border-bottom: 1px solid var(--line-2); border-right: 1px solid var(--line-2); padding: 8px; vertical-align: top; text-align: left; }
+.rota thead th { font-size: 12px; color: var(--ink-2); font-weight: 600; background: var(--card); position: sticky; top: 0; }
+.rota thead th.today { color: var(--accent-soft-fg); background: var(--accent-soft); }
+.rota tbody th { font-size: 13px; width: 160px; }
+.rota td { min-width: 112px; height: 64px; }
+.shift { display: block; padding: 6px 8px; border-radius: 10px; background: var(--accent-soft); color: var(--accent-soft-fg); font-size: 12px; line-height: 16px; margin-bottom: 6px; border-left: 3px solid var(--accent); }
+.shift.draft { background: var(--card-2); color: var(--ink-2); border-left-color: var(--ink-3); border-left-style: dashed; }
+.shift.warn { border-left-color: var(--warning); }
+.shift.danger { border-left-color: var(--danger); background: var(--danger-soft); color: var(--danger); }
+.shift b { display: block; }
+.add { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 999px; border: 1px dashed var(--line); color: var(--ink-3); font-weight: 700; }
+.add:hover { border-color: var(--accent); color: var(--accent); }
+.alerts { list-style: none; margin: 0; padding: 0; }
+.alerts li { display: flex; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line-2); }
+.alerts .dot { width: 10px; height: 10px; border-radius: 999px; margin-top: 6px; flex: none; background: var(--accent); }
+.alerts .dot.danger { background: var(--danger); }
+.alerts .dot.warn { background: var(--warning); }
+.alerts a { color: var(--ink); font-weight: 600; }
+.alerts a:hover { color: var(--link); }
+@media (max-width: 720px) { .rota tbody th { width: 110px; } }
+table.t td.mono { white-space: nowrap; }

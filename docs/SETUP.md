@@ -22,3 +22,9 @@ The app runs without any of these (demo mode). Do these steps when you are ready
 
 ## 4. First organisation
 Create an organisation in Clerk and invite yourself. The webhook creates the matching `organisations` and `memberships` rows. Add sites and occurrence books (stage 2 adds screens for this; until then insert them in the Supabase SQL editor).
+
+## Added 1 Dec 2026 (v0.3)
+
+- Apply `supabase/migrations/20261201000600_features.sql` after the others. It creates the private `attachments` storage bucket and, where pg_cron is available, schedules welfare escalation every minute.
+- Vercel env: `SUPABASE_SERVICE_ROLE_KEY` (server only; Clerk webhook and marking scanned files clean), `NEXT_PUBLIC_APP_URL` (invitation links), optional `OCCUR_SCAN_URL` / `OCCUR_SCAN_TOKEN` (malware scanner).
+- Clerk webhook must include `organizationMembership.created` so invitations are applied.

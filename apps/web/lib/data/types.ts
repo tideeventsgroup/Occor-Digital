@@ -15,7 +15,63 @@ export interface Member {
   email?: string | null;
   roles: RoleKey[];
   status: "active" | "suspended" | "deactivated";
+  /** Sites the person works at. For client users: their client's sites. */
   siteIds: string[];
+  /** Client users belong to one client. */
+  clientId?: string | null;
+  /** Investigation cases assigned to the person. */
+  caseIds: string[];
+}
+
+export interface Attachment {
+  id: string;
+  entity: string;
+  recordId: string;
+  fileName: string;
+  contentType: string;
+  sizeBytes: number;
+  sha256: string;
+  /** pending: not yet scanned (cannot be downloaded); blocked: malware found. */
+  scanStatus: "pending" | "clean" | "blocked";
+  scanner?: string | null;
+  uploadedByName?: string | null;
+  createdAt: string;
+}
+
+export interface NewAttachment {
+  entity: string;
+  recordId: string;
+  fileName: string;
+  contentType: string;
+  bytes: Uint8Array;
+  sha256: string;
+  scan: { status: "pending" | "clean" | "blocked"; scanner: string };
+}
+
+export interface Invitation {
+  id: string;
+  email: string;
+  roles: RoleKey[];
+  siteIds: string[];
+  clientId?: string | null;
+  employeeId?: string | null;
+  status: "pending" | "accepted" | "revoked";
+  invitedByName?: string | null;
+  createdAt: string;
+  acceptedAt?: string | null;
+  clerkInvitationId?: string | null;
+  /** Demo mode only: the link the person opens to accept (Clerk emails it in live mode). */
+  demoLink?: string | null;
+}
+export interface NewInvitation { email: string; roles: RoleKey[]; siteIds: string[]; clientId?: string | null; employeeId?: string | null; clerkInvitationId?: string | null }
+
+/** What a client user sees: client summaries only, never officers' full reports. */
+export interface PortalData {
+  client: { id: string; name: string };
+  sites: { id: string; name: string; address?: string | null }[];
+  incidents: { id: string; reference: string | null; siteId: string; category: string; severity: string; occurredAt: string; status: string; summary: string | null }[];
+  enquiries: { id: string; reference: string | null; subject: string; body: string; answer: string | null; status: string; createdAt: string }[];
+  stats: { hours30d: number; patrols30d: number; incidents30d: number };
 }
 
 export interface Site {
@@ -176,4 +232,29 @@ export interface Repository {
   openTimeEntry(orgId: string): Promise<RecordRow | null>;
   clockIn(orgId: string, siteId: string, shiftId?: string | null): Promise<string>;
   clockOut(orgId: string, entryId: string): Promise<void>;
+
+  /** Investigations: who is assigned to a case (case scope). */
+  caseTeam(orgId: string, caseId: string): Promise<Member[]>;
+  investigators(orgId: string): Promise<Member[]>;
+  setCaseAssignment(orgId: string, caseId: string, membershipId: string, assigned: boolean): Promise<void>;
+
+  /** Files attached to a record. Visibility follows the record. */
+  attachments(orgId: string, entity: string, recordId: string): Promise<Attachment[]>;
+  addAttachment(orgId: string, input: NewAttachment): Promise<Attachment>;
+  /** Opens a clean file and writes the download to the evidence access log. */
+  openAttachment(orgId: string, id: string): Promise<{ attachment: Attachment; bytes?: Uint8Array; url?: string } | null>;
+
+  /** Staff and client invitations. */
+  invitations(orgId: string): Promise<Invitation[]>;
+  createInvitation(orgId: string, input: NewInvitation): Promise<Invitation>;
+  revokeInvitation(orgId: string, id: string): Promise<void>;
+
+  /** Client portal (client users only). */
+  portal(orgId: string): Promise<PortalData>;
+  raiseEnquiry(orgId: string, subject: string, body: string): Promise<string>;
+
+  /** Changes whenever anything in the organisation changes; open screens refresh when it moves. */
+  changeCursor(orgId: string): Promise<string>;
+  /** Moves overdue welfare checks to missed and escalated. Supabase runs this every minute with pg_cron. */
+  runWelfareEscalation(orgId: string): Promise<number>;
 }

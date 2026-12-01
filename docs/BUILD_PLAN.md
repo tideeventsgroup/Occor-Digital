@@ -35,25 +35,24 @@ Kyle asked for all the code first, before accounts exist. Every module now has a
 - **App**: list with search, status and site filters and CSV export (formula-safe), new, detail with edit, status buttons, archive, related records and history, for every record type. Attendance clock in and out, Operations live board, Connect chat, Analytics. Demo data for both sample companies.
 - **Tests**: 18 unit, 126 database (22 core plus 104 generated: every table isolated from the other company, unwritable from it, and visible to an officer only within their scope), 41 browser checks.
 
-## 3. What is left, module by module
+## 2c. Built in the third pass (1 Dec 2026)
 
-The first versions are deliberately plain. These are the parts that still need building:
+- **Shared rules** (`packages/ops`, 22 tests): rota checks (double booking blocks; under 11 hours rest, over 48 hours a week and missing or expired SIA licence warn), pay calculation (base or per-employee rate, nights 22:00–06:00, weekends, Scottish or England and Wales bank holidays, overtime after a weekly threshold, site premiums, unpaid breaks; highest multiplier wins, no stacking), invoices from delivered hours with VAT, welfare escalation, alerts, upload checks (type taken from file contents, 4 MB, malware check).
+- **Database** (`20261201000600_features.sql`, 31 new checks in `supabase/tests/features_test.sql`): client users tied to one client and only that client's sites; investigators see only assigned cases, their evidence and linked incidents (`case_assignments`, generated policies); attachments that follow the record's own access, always "pending" until the server marks them clean, private storage bucket, every download in the audit log; invitations (admin only, owner-only for owners) accepted by the Clerk webhook, which applies roles, sites, client and links the employee record; `change_cursor` for live screens; welfare escalation every minute with pg_cron; `client_portal` and `client_raise_enquiry` that never return the officer's full report.
+- **App**: Files card on incidents, cases, evidence, documents, site instructions, handovers, contracts, licences and inspections. Week rota grid in Scheduling with publish-week. Pay calculation and payroll CSV on pay runs. "Invoice delivered hours" on contracts. Investigators card on cases. Invitations in Control Centre and on employee records. Live updates (server-sent events) in Operations, Connect, Welfare, Incidents, Attendance, Scheduling, Patrols, Occurrence, Alerts and the portal. Alerts inbox and "Needs your attention" on the Launchpad. Client portal at `/o/<org>/portal`.
+- **Tests**: 43 unit, 157 database, 41 + 36 browser checks (`e2e/smoke.mjs`, `e2e/features.mjs`, each against a freshly started server).
 
-| Area | Still to build |
+## 3. What is left
+
+| Area | Still to do |
 |---|---|
-| Files | Uploads for evidence, documents and incident photos: private storage, malware scanning, evidence access log |
-| Sites | Site assignments screen (today: SQL), acknowledgement of site instructions and documents |
-| Scheduling | Week grid rota view, conflict checks (double booking, rest periods, licence type) |
-| Attendance | Location check at clock-in and clock-out (configurable per site), break handling |
-| Payroll and Finance | Pay calculation from approved hours and pay rules, export files, invoices from delivered hours |
-| Workforce | Invite an employee to sign in (Clerk invitation) and link the account automatically |
-| Compliance | SIA licence register check (manual today), expiry reminders |
-| Operations, Welfare | Realtime updates on the live board, scheduled welfare prompts and escalation |
-| Connect | Realtime messages, direct messages, channel membership |
-| Client portal | Client users see their sites, incidents (client summary only) and reports |
-| Investigations | Case-scoped access (the `case` scope is in the model but not yet enforced) |
-| Notifications | Email and push for approvals, expiries, missed checks |
-| Everything | Pagination for large lists, Supabase types generated from the live schema |
+| Accounts | Supabase project, Vercel env vars, Clerk webhook endpoint (see SETUP.md). Nothing runs live until these exist |
+| Files | Real malware scanner (`OCCUR_SCAN_URL`, e.g. ClamAV service); direct-to-storage upload for videos over 4 MB |
+| Notifications | Email and push (needs a provider such as Resend); alerts are in-app today |
+| Attendance | Location check at clock-in (per site setting) |
+| Compliance | SIA register lookup is still a manual tick |
+| Connect | Direct messages and channel membership |
+| Everything | Pagination for large lists; Supabase types generated from the live schema |
 
 ## 4. Decisions needed from Kyle
 

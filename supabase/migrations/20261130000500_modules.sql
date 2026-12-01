@@ -65,6 +65,19 @@ begin
 end $$;
 revoke all on function app_private.next_ref(uuid, text) from public;
 
+-- "case" scope: the caller holds the permission with case scope and is assigned to one of the cases.
+-- plpgsql so it can be created before public.case_assignments (defined at the end of this file).
+create or replace function app_private.has_case_permission(org uuid, perm text, p_cases uuid[])
+returns boolean language plpgsql stable security definer set search_path = '' as $$
+begin
+  if p_cases is null or cardinality(p_cases) = 0 then return false; end if;
+  return exists (
+    select 1 from public.memberships m
+    join public.role_permissions rp on rp.role_key = any (m.roles) and rp.permission_key = perm and rp.scope = 'case'
+    join public.case_assignments ca on ca.membership_id = m.id and ca.organisation_id = org and ca.case_id = any (p_cases)
+    where m.organisation_id = org and m.user_id = app_private.uid() and m.status = 'active');
+end $$;
+
 
 -- ---------- Sites (existing table, extra columns) ----------
 alter table public.sites add column client_id uuid;
@@ -226,6 +239,8 @@ create table public.invoices (
   period_end date not null,
   hours numeric,
   amount numeric(12,2) not null,
+  vat numeric(12,2),
+  total numeric(12,2),
   status text not null default 'draft' check (status in ('draft', 'sent', 'overdue', 'paid')),
   archived boolean not null default false,
   created_by text not null default 'system',
@@ -281,6 +296,7 @@ create table public.employees (
   job_title text check (length(job_title) <= 500),
   employment text check (employment in ('Full time', 'Part time', 'Zero hours', 'Contractor')),
   start_date date,
+  hourly_rate numeric(12,2),
   user_id text check (length(user_id) <= 500),
   notes text check (length(notes) <= 20000),
   status text not null default 'active' check (status in ('active', 'leaver')),
@@ -350,7 +366,7 @@ create policy reviews_insert on public.reviews for insert to authenticated with 
 create policy reviews_update on public.reviews for update to authenticated using ((select app_private.has_permission(organisation_id, 'reviews.manage', null, created_by))) with check ((select app_private.has_permission(organisation_id, 'reviews.manage', null, created_by)));
 grant select, insert, update on public.reviews to authenticated;
 
--- ---------- Rota (scheduling) ----------
+-- ---------- Shifts (scheduling) ----------
 create table public.shifts (
   id uuid primary key default gen_random_uuid(),
   organisation_id uuid not null references public.organisations(id) on delete cascade,
@@ -412,6 +428,7 @@ create table public.time_entries (
   shift_id uuid,
   clock_in timestamptz not null,
   clock_out timestamptz,
+  break_minutes numeric,
   method text check (method in ('Phone', 'Browser', 'Supervisor')),
   exception text check (length(exception) <= 500),
   status text not null default 'open' check (status in ('open', 'submitted', 'queried', 'approved')),
@@ -441,6 +458,7 @@ create table public.pay_rates (
   applies_to text check (applies_to in ('Base rate', 'Night', 'Weekend', 'Bank holiday', 'Overtime', 'Site premium')),
   rate numeric(12,2),
   multiplier numeric,
+  site_id_ref uuid,
   archived boolean not null default false,
   created_by text not null default 'system',
   created_at timestamptz not null default now(),
@@ -466,6 +484,8 @@ create table public.pay_runs (
   period_end date not null,
   hours numeric,
   gross numeric(12,2),
+  bank_holidays text check (bank_holidays in ('Scotland', 'England and Wales')),
+  overtime_after numeric,
   export_to text check (export_to in ('Sage', 'Xero', 'BrightPay', 'CSV')),
   status text not null default 'draft' check (status in ('draft', 'approved', 'exported')),
   archived boolean not null default false,
@@ -598,10 +618,12 @@ create index on public.incidents (organisation_id, site_id);
 create trigger incidents_before_insert before insert on public.incidents for each row execute function app_private.entity_before_insert('INC');
 create trigger incidents_before_update before update on public.incidents for each row execute function app_private.entity_before_update('{"open":["under_review"],"under_review":["closed","open"],"closed":[]}');
 create trigger incidents_audit after insert or update on public.incidents for each row execute function app_private.entity_audit();
+create or replace function app_private.cases_for_incidents(p uuid) returns uuid[] language plpgsql stable security definer set search_path = '' as $$
+begin return array(select c.id from public.cases c where c.incident_id = p); end $$;
 alter table public.incidents enable row level security; alter table public.incidents force row level security;
-create policy incidents_read on public.incidents for select to authenticated using ((select app_private.has_permission(organisation_id, 'incidents.read', site_id, created_by)));
-create policy incidents_insert on public.incidents for insert to authenticated with check ((select app_private.has_permission(organisation_id, 'incidents.create', site_id, created_by)));
-create policy incidents_update on public.incidents for update to authenticated using ((select app_private.has_permission(organisation_id, 'incidents.manage', site_id, created_by))) with check ((select app_private.has_permission(organisation_id, 'incidents.manage', site_id, created_by)));
+create policy incidents_read on public.incidents for select to authenticated using (((select app_private.has_permission(organisation_id, 'incidents.read', site_id, created_by)) or app_private.has_case_permission(organisation_id, 'incidents.read', app_private.cases_for_incidents(id))));
+create policy incidents_insert on public.incidents for insert to authenticated with check (((select app_private.has_permission(organisation_id, 'incidents.create', site_id, created_by)) or app_private.has_case_permission(organisation_id, 'incidents.create', app_private.cases_for_incidents(id))));
+create policy incidents_update on public.incidents for update to authenticated using (((select app_private.has_permission(organisation_id, 'incidents.manage', site_id, created_by)) or app_private.has_case_permission(organisation_id, 'incidents.manage', app_private.cases_for_incidents(id)))) with check (((select app_private.has_permission(organisation_id, 'incidents.manage', site_id, created_by)) or app_private.has_case_permission(organisation_id, 'incidents.manage', app_private.cases_for_incidents(id))));
 grant select, insert, update on public.incidents to authenticated;
 
 -- ---------- Cases (investigations) ----------
@@ -627,9 +649,9 @@ create trigger cases_before_insert before insert on public.cases for each row ex
 create trigger cases_before_update before update on public.cases for each row execute function app_private.entity_before_update('{"open":["closed"],"closed":["open"]}');
 create trigger cases_audit after insert or update on public.cases for each row execute function app_private.entity_audit();
 alter table public.cases enable row level security; alter table public.cases force row level security;
-create policy cases_read on public.cases for select to authenticated using ((select app_private.has_permission(organisation_id, 'cases.read', null, created_by)));
-create policy cases_insert on public.cases for insert to authenticated with check ((select app_private.has_permission(organisation_id, 'cases.create', null, created_by)));
-create policy cases_update on public.cases for update to authenticated using ((select app_private.has_permission(organisation_id, 'cases.manage', null, created_by))) with check ((select app_private.has_permission(organisation_id, 'cases.manage', null, created_by)));
+create policy cases_read on public.cases for select to authenticated using (((select app_private.has_permission(organisation_id, 'cases.read', null, created_by)) or app_private.has_case_permission(organisation_id, 'cases.read', array[id])));
+create policy cases_insert on public.cases for insert to authenticated with check (((select app_private.has_permission(organisation_id, 'cases.create', null, created_by)) or app_private.has_case_permission(organisation_id, 'cases.create', array[id])));
+create policy cases_update on public.cases for update to authenticated using (((select app_private.has_permission(organisation_id, 'cases.manage', null, created_by)) or app_private.has_case_permission(organisation_id, 'cases.manage', array[id]))) with check (((select app_private.has_permission(organisation_id, 'cases.manage', null, created_by)) or app_private.has_case_permission(organisation_id, 'cases.manage', array[id])));
 grant select, insert, update on public.cases to authenticated;
 
 -- ---------- Evidence (investigations) ----------
@@ -653,9 +675,9 @@ create trigger evidence_before_insert before insert on public.evidence for each 
 create trigger evidence_before_update before update on public.evidence for each row execute function app_private.entity_before_update('{}');
 create trigger evidence_audit after insert or update on public.evidence for each row execute function app_private.entity_audit();
 alter table public.evidence enable row level security; alter table public.evidence force row level security;
-create policy evidence_read on public.evidence for select to authenticated using ((select app_private.has_permission(organisation_id, 'evidence.read', null, created_by)));
-create policy evidence_insert on public.evidence for insert to authenticated with check ((select app_private.has_permission(organisation_id, 'evidence.create', null, created_by)));
-create policy evidence_update on public.evidence for update to authenticated using ((select app_private.has_permission(organisation_id, 'evidence.manage', null, created_by))) with check ((select app_private.has_permission(organisation_id, 'evidence.manage', null, created_by)));
+create policy evidence_read on public.evidence for select to authenticated using (((select app_private.has_permission(organisation_id, 'evidence.read', null, created_by)) or app_private.has_case_permission(organisation_id, 'evidence.read', array[case_id])));
+create policy evidence_insert on public.evidence for insert to authenticated with check (((select app_private.has_permission(organisation_id, 'evidence.create', null, created_by)) or app_private.has_case_permission(organisation_id, 'evidence.create', array[case_id])));
+create policy evidence_update on public.evidence for update to authenticated using (((select app_private.has_permission(organisation_id, 'evidence.manage', null, created_by)) or app_private.has_case_permission(organisation_id, 'evidence.manage', array[case_id]))) with check (((select app_private.has_permission(organisation_id, 'evidence.manage', null, created_by)) or app_private.has_case_permission(organisation_id, 'evidence.manage', array[case_id])));
 grant select, insert, update on public.evidence to authenticated;
 
 -- ---------- Routes (patrols) ----------
@@ -939,6 +961,7 @@ alter table public.shifts add foreign key (organisation_id, employee_id) referen
 alter table public.swap_requests add foreign key (organisation_id, shift_id) references public.shifts(organisation_id, id);
 alter table public.time_entries add foreign key (organisation_id, employee_id) references public.employees(organisation_id, id);
 alter table public.time_entries add foreign key (organisation_id, shift_id) references public.shifts(organisation_id, id);
+alter table public.pay_rates add foreign key (organisation_id, site_id_ref) references public.sites(organisation_id, id);
 alter table public.vacancies add foreign key (organisation_id, site_id_ref) references public.sites(organisation_id, id);
 alter table public.applicants add foreign key (organisation_id, vacancy_id) references public.vacancies(organisation_id, id);
 alter table public.cases add foreign key (organisation_id, incident_id) references public.incidents(organisation_id, id);
@@ -947,6 +970,141 @@ alter table public.patrol_tours add foreign key (organisation_id, route_id) refe
 alter table public.assets add foreign key (organisation_id, site_id_ref) references public.sites(organisation_id, id);
 alter table public.messages add foreign key (organisation_id, channel_id) references public.channels(organisation_id, id);
 alter table public.licences add foreign key (organisation_id, employee_id) references public.employees(organisation_id, id);
+
+-- ---------- investigators: who is assigned to which case ("case" scope) ----------
+create table public.case_assignments (
+  organisation_id uuid not null references public.organisations(id) on delete cascade,
+  case_id uuid not null,
+  membership_id uuid not null,
+  assigned_by text not null default 'system',
+  created_at timestamptz not null default now(),
+  primary key (case_id, membership_id),
+  foreign key (organisation_id, case_id) references public.cases(organisation_id, id),
+  foreign key (organisation_id, membership_id) references public.memberships(organisation_id, id) on delete cascade
+);
+alter table public.case_assignments enable row level security; alter table public.case_assignments force row level security;
+create policy case_assignments_read on public.case_assignments for select to authenticated
+  using ((select app_private.has_permission(organisation_id, 'cases.assign')) or membership_id in (select id from public.memberships where user_id = (select app_private.uid())));
+create policy case_assignments_write on public.case_assignments for all to authenticated
+  using ((select app_private.has_permission(organisation_id, 'cases.assign')))
+  with check ((select app_private.has_permission(organisation_id, 'cases.assign')));
+grant select, insert, delete on public.case_assignments to authenticated;
+create or replace function app_private.audit_case_assignment() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare r public.case_assignments := coalesce(new, old);
+begin
+  perform app_private.audit(r.organisation_id, 'cases.' || case when tg_op = 'INSERT' then 'assigned' else 'unassigned' end, 'cases', r.case_id::text,
+    jsonb_build_object('membership_id', r.membership_id));
+  return null;
+end $$;
+create trigger case_assignments_audit after insert or delete on public.case_assignments for each row execute function app_private.audit_case_assignment();
+
+-- ---------- permission key for an entity and action (used by attachments and the portal) ----------
+create or replace function app_private.entity_perm(p_entity text, p_action text) returns text
+language sql immutable set search_path = '' as $$
+  select k from (values
+    ('sites', 'read', 'sites.read'),
+    ('sites', 'create', 'sites.manage'),
+    ('sites', 'manage', 'sites.manage'),
+    ('posts', 'read', 'posts.read'),
+    ('posts', 'create', 'posts.create'),
+    ('posts', 'manage', 'posts.manage'),
+    ('site_instructions', 'read', 'site_instructions.read'),
+    ('site_instructions', 'create', 'site_instructions.create'),
+    ('site_instructions', 'manage', 'site_instructions.manage'),
+    ('clients', 'read', 'clients.read'),
+    ('clients', 'create', 'clients.create'),
+    ('clients', 'manage', 'clients.manage'),
+    ('enquiries', 'read', 'enquiries.read'),
+    ('enquiries', 'create', 'enquiries.create'),
+    ('enquiries', 'manage', 'enquiries.manage'),
+    ('contracts', 'read', 'contracts.read'),
+    ('contracts', 'create', 'contracts.create'),
+    ('contracts', 'manage', 'contracts.manage'),
+    ('invoices', 'read', 'invoices.read'),
+    ('invoices', 'create', 'invoices.create'),
+    ('invoices', 'manage', 'invoices.manage'),
+    ('budgets', 'read', 'budgets.read'),
+    ('budgets', 'create', 'budgets.create'),
+    ('budgets', 'manage', 'budgets.manage'),
+    ('employees', 'read', 'employees.read'),
+    ('employees', 'create', 'employees.create'),
+    ('employees', 'manage', 'employees.manage'),
+    ('leave_requests', 'read', 'leave_requests.read'),
+    ('leave_requests', 'create', 'leave_requests.create'),
+    ('leave_requests', 'manage', 'leave_requests.manage'),
+    ('reviews', 'read', 'reviews.read'),
+    ('reviews', 'create', 'reviews.create'),
+    ('reviews', 'manage', 'reviews.manage'),
+    ('shifts', 'read', 'shifts.read'),
+    ('shifts', 'create', 'shifts.create'),
+    ('shifts', 'manage', 'shifts.manage'),
+    ('swap_requests', 'read', 'swap_requests.read'),
+    ('swap_requests', 'create', 'swap_requests.create'),
+    ('swap_requests', 'manage', 'swap_requests.manage'),
+    ('time_entries', 'read', 'time_entries.read'),
+    ('time_entries', 'create', 'time_entries.create'),
+    ('time_entries', 'manage', 'time_entries.manage'),
+    ('pay_rates', 'read', 'pay_rates.read'),
+    ('pay_rates', 'create', 'pay_rates.create'),
+    ('pay_rates', 'manage', 'pay_rates.manage'),
+    ('pay_runs', 'read', 'pay_runs.read'),
+    ('pay_runs', 'create', 'pay_runs.create'),
+    ('pay_runs', 'manage', 'pay_runs.manage'),
+    ('vacancies', 'read', 'vacancies.read'),
+    ('vacancies', 'create', 'vacancies.create'),
+    ('vacancies', 'manage', 'vacancies.manage'),
+    ('applicants', 'read', 'applicants.read'),
+    ('applicants', 'create', 'applicants.create'),
+    ('applicants', 'manage', 'applicants.manage'),
+    ('handovers', 'read', 'handovers.read'),
+    ('handovers', 'create', 'handovers.create'),
+    ('handovers', 'manage', 'handovers.manage'),
+    ('incidents', 'read', 'incidents.read'),
+    ('incidents', 'create', 'incidents.create'),
+    ('incidents', 'manage', 'incidents.manage'),
+    ('cases', 'read', 'cases.read'),
+    ('cases', 'create', 'cases.create'),
+    ('cases', 'manage', 'cases.manage'),
+    ('evidence', 'read', 'evidence.read'),
+    ('evidence', 'create', 'evidence.create'),
+    ('evidence', 'manage', 'evidence.manage'),
+    ('patrol_routes', 'read', 'patrol_routes.read'),
+    ('patrol_routes', 'create', 'patrol_routes.create'),
+    ('patrol_routes', 'manage', 'patrol_routes.manage'),
+    ('patrol_tours', 'read', 'patrol_tours.read'),
+    ('patrol_tours', 'create', 'patrol_tours.create'),
+    ('patrol_tours', 'manage', 'patrol_tours.manage'),
+    ('welfare_checks', 'read', 'welfare_checks.read'),
+    ('welfare_checks', 'create', 'welfare_checks.create'),
+    ('welfare_checks', 'manage', 'welfare_checks.manage'),
+    ('assets', 'read', 'assets.read'),
+    ('assets', 'create', 'assets.create'),
+    ('assets', 'manage', 'assets.manage'),
+    ('channels', 'read', 'channels.read'),
+    ('channels', 'create', 'channels.create'),
+    ('channels', 'manage', 'channels.manage'),
+    ('messages', 'read', 'messages.read'),
+    ('messages', 'create', 'messages.create'),
+    ('messages', 'manage', 'messages.manage'),
+    ('documents', 'read', 'documents.read'),
+    ('documents', 'create', 'documents.create'),
+    ('documents', 'manage', 'documents.manage'),
+    ('licences', 'read', 'licences.read'),
+    ('licences', 'create', 'licences.create'),
+    ('licences', 'manage', 'licences.manage'),
+    ('inspections', 'read', 'inspections.read'),
+    ('inspections', 'create', 'inspections.create'),
+    ('inspections', 'manage', 'inspections.manage'),
+    ('risks', 'read', 'risks.read'),
+    ('risks', 'create', 'risks.create'),
+    ('risks', 'manage', 'risks.manage')
+  ) v(e, a, k) where v.e = p_entity and v.a = p_action
+$$;
+-- Entities people can attach files to.
+create or replace function app_private.entity_has_files(p_entity text) returns boolean
+language sql immutable set search_path = '' as $$ select p_entity = any (array['site_instructions', 'contracts', 'handovers', 'incidents', 'cases', 'evidence', 'documents', 'licences', 'inspections']) $$;
+
 
 -- ---------- attendance: officers clock in and out through these, not by editing rows ----------
 create or replace function public.clock_in(p_site uuid, p_shift uuid default null, p_method text default 'Phone')

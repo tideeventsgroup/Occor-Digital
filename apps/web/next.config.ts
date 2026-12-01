@@ -1,7 +1,8 @@
 import type { NextConfig } from "next";
 
 const config: NextConfig = {
-  transpilePackages: ["@occur/permissions", "@occur/modules", "@occur/branding"],
+  transpilePackages: ["@occur/permissions", "@occur/modules", "@occur/branding", "@occur/ops"],
+  experimental: { serverActions: { bodySizeLimit: "5mb" } },
   poweredByHeader: false,
   async headers() {
     return [
