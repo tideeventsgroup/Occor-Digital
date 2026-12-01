@@ -6,13 +6,14 @@ import { CustomSignIn } from "@/components/custom-sign-in";
 import { authMode } from "@/lib/env";
 import { DEMO_PEOPLE } from "@/lib/data/demo";
 import { demoSignIn } from "@/app/actions";
+import { identity } from "@/lib/session";
 
+export const dynamic = "force-dynamic"; // the page depends on who is signed in
 export const metadata = { title: "Sign in" };
 
 export default async function SignInPage() {
-  if (authMode === "clerk") {
-    const { auth } = await import("@clerk/nextjs/server");
-    if ((await auth()).userId) redirect("/"); // already signed in
+  if (authMode === "live") {
+    if (await identity()) redirect("/"); // already signed in
     return (
       <Suspense fallback={null}>
         <CustomSignIn title="Welcome back" />
@@ -20,7 +21,7 @@ export default async function SignInPage() {
     );
   }
   return (
-    <AuthShell help="Demo mode. Clerk sign-in switches on when its keys are added.">
+    <AuthShell help="Demo mode. Real sign-in switches on when the database and Better Auth secret are set.">
       <div>
         <h1>Welcome back</h1>
         <p className="sub">Demo mode. Choose who to sign in as.</p>

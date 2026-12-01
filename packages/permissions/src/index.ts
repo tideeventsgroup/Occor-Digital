@@ -5,7 +5,7 @@
  * Code checks permissions, never role names.
  */
 
-import { ROLES, type Grant, type RoleKey, type Scope } from "./roles.ts";
+import { type Grant, type RoleKey, type Scope } from "./roles.ts";
 import { ENTITIES, permKey } from "./entities.ts";
 export * from "./roles.ts";
 export * from "./entities.ts";
@@ -114,10 +114,4 @@ export function requirePermission(actor: Actor | null | undefined, key: Permissi
   if (!can(actor, key, target)) throw new Forbidden(key);
 }
 
-/** Map a Clerk organisation role ("org:supervisor") to OCCUR role keys. */
-export function rolesFromClerk(orgRole: string | null | undefined, extra: readonly string[] = []): RoleKey[] {
-  const raw = [orgRole ?? "", ...extra].map((r) => r.replace(/^org:/, ""));
-  const mapped = raw.map((r) => (r === "admin" ? "company_admin" : r === "member" ? "officer" : r));
-  return [...new Set(mapped.filter((r): r is RoleKey => (ROLES as readonly string[]).includes(r)))];
-}
 export * from "./validate.ts";

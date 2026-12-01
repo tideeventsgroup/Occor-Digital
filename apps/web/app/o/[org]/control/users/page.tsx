@@ -1,5 +1,5 @@
 import { can, ROLE_LABELS, ROLES, entityByKey, permKey } from "@occur/permissions";
-import { authMode } from "@/lib/env";
+import { emailConfigured } from "@/lib/email";
 import { dateTime } from "@/lib/format";
 import { guard, repo } from "@/lib/session";
 import { ActionForm, Submit } from "@/components/forms";
@@ -21,7 +21,7 @@ export default async function Users({ params, searchParams }: { params: Promise<
   const isOwner = v.member.roles.includes("owner");
   return (
     <>
-      <div className="ph"><div><h1>Users and roles</h1><p>Invite people by email. {authMode === "clerk" ? "Clerk sends the email; " : "In demo mode no email is sent; "}their roles, sites and employee record are applied when they accept.</p></div></div>
+      <div className="ph"><div><h1>Users and roles</h1><p>Invite people by email. {emailConfigured ? "We email each person a link; " : "No email service is set up yet, so open each invitation link below and send it yourself; "}their roles, sites and employee record are applied when they accept.</p></div></div>
       <div role="status">{sp.revoked && <p className="notice ok">Invitation withdrawn.</p>}</div>
       <div className="grid2">
         <section className="card tw" tabIndex={0} aria-label="People">
@@ -69,7 +69,7 @@ export default async function Users({ params, searchParams }: { params: Promise<
                     <small className="muted">{i.roles.map((x) => ROLE_LABELS[x]).join(", ")}{i.siteIds.length ? ` · ${i.siteIds.map(siteName).join(", ")}` : ""} · {dateTime(i.createdAt)}</small>
                     {i.status === "pending" && (
                       <div className="row" style={{ marginTop: 6 }}>
-                        {i.demoLink && <a className="btn" href={i.demoLink}>Open invitation link</a>}
+                        {i.link && <a className="btn" href={i.link}>Open invitation link</a>}
                         <form action={revokeInvite.bind(null, org, i.id)}><button className="btn danger" type="submit">Withdraw</button></form>
                       </div>
                     )}

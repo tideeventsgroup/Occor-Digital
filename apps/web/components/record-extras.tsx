@@ -164,7 +164,7 @@ async function InviteEmployee({ org, v, row }: { org: string; v: Viewer; row: Re
     <section className="card" aria-labelledby="acc-h">
       <h2 id="acc-h">Sign-in account</h2>
       {inv ? (
-        <p className="notice" style={{ margin: 0 }}>Invited {inv.email} on {dateTime(inv.createdAt)}. Their account links here when they accept.{inv.demoLink ? <> <a href={inv.demoLink}>Open the invitation link</a>.</> : null}</p>
+        <p className="notice" style={{ margin: 0 }}>Invited {inv.email} on {dateTime(inv.createdAt)}. Their account links here when they accept.{inv.link ? <> <a href={inv.link}>Open the invitation link</a>.</> : null}</p>
       ) : !row.data.email ? <p className="muted" style={{ margin: 0 }}>Add an email address to invite this person to sign in.</p> : (
         <ActionForm action={inviteMember.bind(null, org)}>
           <input type="hidden" name="email" value={String(row.data.email)} />

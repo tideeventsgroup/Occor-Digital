@@ -12,7 +12,7 @@ import type {
 /**
  * Demo mode: an in-memory copy of the Supabase schema with the same rules as the SQL
  * (permission scopes, immutable entries, gapless numbering, hash chain, audit).
- * Used until Clerk and Supabase keys are configured. Data resets when the server restarts.
+ * Used until the database and Better Auth are configured. Data resets when the server restarts.
  */
 
 interface Store extends RecordStore {
@@ -100,7 +100,7 @@ export const resetDemo = () => { g.__occurDemo = seed(); };
 /** Live updates in demo mode: the store version moves on every write. */
 export const demoVersion = () => db().version;
 
-/** Demo stand-in for Clerk's invitation email: opening the link joins the organisation as the invited person. */
+/** Demo stand-in for the invitation email: opening the link joins the organisation as the invited person. */
 export function acceptDemoInvitation(token: string): { userId: string; orgSlug: string } | null {
   const s = db();
   const inv = s.invitations.find((i) => i.token === token && i.status === "pending");
@@ -391,7 +391,7 @@ export function demoRepo(userId: string | null): Repository {
 
     async invitations(orgId) {
       allow(orgId, "users.manage");
-      return db().invitations.filter((i) => i.orgId === orgId).map(({ orgId: _o, token, ...i }) => ({ ...i, demoLink: i.status === "pending" ? `/invite/${token}` : null }))
+      return db().invitations.filter((i) => i.orgId === orgId).map(({ orgId: _o, token, ...i }) => ({ ...i, link: i.status === "pending" ? `/invite/${token}` : null }))
         .sort((x, y) => y.createdAt.localeCompare(x.createdAt));
     },
     async createInvitation(orgId, input) {
@@ -405,7 +405,7 @@ export function demoRepo(userId: string | null): Repository {
       db().invitations.push(row);
       audit(orgId, "invitations.sent", "invitations", row.id);
       const { orgId: _o, token, ...pub } = row;
-      return { ...pub, demoLink: `/invite/${token}` };
+      return { ...pub, link: `/invite/${token}` };
     },
     async revokeInvitation(orgId, id) {
       allow(orgId, "users.manage");

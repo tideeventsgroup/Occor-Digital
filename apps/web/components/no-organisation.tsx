@@ -1,85 +1,46 @@
 "use client";
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { SignOutButton, useClerk, useOrganizationList } from "@clerk/nextjs";
+import { useState, type FormEvent } from "react";
+import { authClient } from "@/lib/auth-client";
+import { createCompany } from "@/app/live-actions";
 import { Icon } from "@/lib/icon";
 import { AuthShell } from "@/components/auth/auth-shell";
 import { Field } from "@/components/auth/fields";
 
-const Spinner = () => <span className="spin" aria-hidden="true"></span>;
 const initials = (s: string) => s.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join("");
-const message = (err: unknown) => (err as { errors?: { longMessage?: string }[] })?.errors?.[0]?.longMessage || "Something went wrong. Please try again.";
 
 /**
- * Where a signed-in person lands when no company is active yet: pick a company, accept an invitation,
- * or set up a new company. Clerk requires an active organisation before OCCUR opens.
+ * Where a signed-in person lands when they are in no company yet (or want another): pick one they belong to,
+ * or set up a new company. People joining an existing company use the link their admin sent.
  */
-export function NoOrganisation() {
-  const clerk = useClerk();
-  const { isLoaded, userMemberships, userInvitations, setActive } = useOrganizationList({ userMemberships: { infinite: true }, userInvitations: { infinite: true } });
-  const [creating, setCreating] = useState(false);
+export function NoOrganisation({ orgs }: { orgs: { slug: string; name: string }[] }) {
+  const [creating, setCreating] = useState(orgs.length === 0);
   const [company, setCompany] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const open = async (id: string, slug: string | null) => {
-    setBusy(true); setError(null);
-    try { await setActive!({ organization: id }); window.location.assign(slug ? `/o/${slug}` : "/"); }
-    catch (e) { setError(message(e)); setBusy(false); }
-  };
-  const accept = async (inv: NonNullable<typeof userInvitations.data>[number]) => {
-    setBusy(true); setError(null);
-    try { await inv.accept(); await userMemberships.revalidate?.(); await userInvitations.revalidate?.(); }
-    catch (e) { setError(message(e)); }
-    finally { setBusy(false); }
-  };
   const create = async (ev: FormEvent) => {
     ev.preventDefault(); setBusy(true); setError(null);
-    try { const org = await clerk.createOrganization({ name: company.trim() }); await open(org.id, org.slug); }
-    catch (e) { setError(message(e)); setBusy(false); }
+    const res = await createCompany(company); // redirects into the new company on success
+    if (res?.error) { setError(res.error); setBusy(false); }
   };
-
-  const orgs = userMemberships.data ?? [];
-  const invites = userInvitations.data ?? [];
-  // One company and nothing waiting: open it straight away.
-  const auto = useRef(false);
-  const only = orgs.length === 1 && !invites.length && !userInvitations.isLoading && !userMemberships.isLoading ? orgs[0] : undefined;
-  useEffect(() => {
-    if (only && !auto.current && !creating) { auto.current = true; void open(only.organization.id, only.organization.slug); }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [only?.id]);
-  const nothing = isLoaded && !orgs.length && !invites.length;
-  const help = (
-    <SignOutButton redirectUrl="/sign-in"><a href="#" onClick={(e) => e.preventDefault()}>Sign out</a></SignOutButton>
-  );
+  const out = async () => { await authClient.signOut(); window.location.assign("/sign-in"); };
 
   return (
-    <AuthShell help={<>Wrong account? {help}</>}>
+    <AuthShell help={<>Wrong account? <a href="#" onClick={(e) => { e.preventDefault(); void out(); }}>Sign out</a></>}>
       <span className="badge-ic"><Icon name="building" size={28} /></span>
       <div>
-        <h1>{orgs.length ? "Choose your company" : "Join your company"}</h1>
-        <p className="sub">{orgs.length ? "Pick the company you want to open. You can switch at any time." : nothing ? "You are not in a company yet. Ask your company admin to invite you, or set up a new company." : "Loading your companies…"}</p>
+        <h1>{orgs.length ? "Choose your company" : "Set up your company"}</h1>
+        <p className="sub">{orgs.length ? "Pick the company you want to open. You can switch at any time." : "You are not in a company yet. Set one up, or open the invitation link your company admin sent you."}</p>
       </div>
       {orgs.length > 0 && (
         <ul className="orglist">
-          {orgs.map((m) => (
-            <li key={m.id}>
-              <button type="button" disabled={busy} onClick={() => open(m.organization.id, m.organization.slug)}>
-                <span className="avatar" aria-hidden="true" style={{ background: "var(--brand-900)", color: "#fff", width: 40, height: 40, borderRadius: "50%", display: "grid", placeItems: "center" }}>{initials(m.organization.name)}</span>
-                <span style={{ flex: 1, minWidth: 0 }}><b>{m.organization.name}</b><br /><small className="note">{m.roleName ?? m.role}</small></span>
+          {orgs.map((o) => (
+            <li key={o.slug}>
+              <a href={`/o/${o.slug}`} style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                <span className="avatar" aria-hidden="true" style={{ background: "var(--brand-900)", color: "#fff", width: 40, height: 40, borderRadius: "50%", display: "grid", placeItems: "center" }}>{initials(o.name)}</span>
+                <span style={{ flex: 1, minWidth: 0 }}><b>{o.name}</b></span>
                 <Icon name="right" size={16} />
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      {invites.length > 0 && (
-        <ul className="orglist" aria-label="Invitations">
-          {invites.map((inv) => (
-            <li key={inv.id}>
-              <button type="button" disabled={busy} onClick={() => accept(inv)}>
-                <span style={{ flex: 1 }}><b>{inv.publicOrganizationData.name}</b><br /><small className="note">Invitation · tap to accept</small></span>
-                <Icon name="check" size={16} />
-              </button>
+              </a>
             </li>
           ))}
         </ul>
@@ -88,11 +49,11 @@ export function NoOrganisation() {
       {creating ? (
         <form onSubmit={create} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
           <Field label="Company name" id="new-co" icon="building" value={company} onChange={setCompany} autoComplete="organization" />
-          <button type="submit" className={`btn p xl block${busy ? " loading" : ""}`} disabled={busy || !company.trim()}><Spinner /><span className="bl">Create company</span></button>
-          <button type="button" className="btn g block" onClick={() => setCreating(false)}>Cancel</button>
+          <button type="submit" className={`btn p xl block${busy ? " loading" : ""}`} disabled={busy || !company.trim()}><span className="spin" aria-hidden="true"></span><span className="bl">Create company</span></button>
+          {orgs.length > 0 && <button type="button" className="btn g block" onClick={() => setCreating(false)}>Cancel</button>}
         </form>
       ) : (
-        <button type="button" className="btn sec xl block" onClick={() => setCreating(true)} disabled={!isLoaded}>Set up a new company</button>
+        <button type="button" className="btn sec xl block" onClick={() => setCreating(true)}>Set up a new company</button>
       )}
     </AuthShell>
   );

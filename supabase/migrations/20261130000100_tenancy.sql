@@ -1,5 +1,5 @@
 -- OCCUR 0001: tenancy, memberships, permissions, app access, audit core.
--- Auth is Clerk (Supabase third-party auth). auth.jwt()->>'sub' is the Clerk user id.
+-- Auth is Better Auth. The app sets request.jwt.claims {sub: <user id>} on each transaction, so auth.jwt()->>'sub' is the Better Auth user id.
 -- Every tenant row carries organisation_id; RLS is enabled and forced on every table.
 
 create schema if not exists extensions;
@@ -10,7 +10,6 @@ revoke all on schema app_private from public;
 -- ---------- organisations and people ----------
 create table public.organisations (
   id uuid primary key default gen_random_uuid(),
-  clerk_org_id text unique,
   slug text not null unique check (slug ~ '^[a-z0-9][a-z0-9-]{1,40}$'),
   name text not null check (length(name) between 1 and 120),
   created_at timestamptz not null default now()
@@ -19,7 +18,7 @@ create table public.organisations (
 create table public.memberships (
   id uuid primary key default gen_random_uuid(),
   organisation_id uuid not null references public.organisations(id) on delete cascade,
-  user_id text not null,                       -- Clerk user id
+  user_id text not null,                       -- Better Auth user id
   display_name text not null default '',
   email text,
   membership_type text not null default 'staff' check (membership_type in ('staff','client')),

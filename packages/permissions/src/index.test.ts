@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { can, rolesFromClerk, scopeFor, type Actor } from "./index";
+import { can, scopeFor, type Actor } from "./index";
 
 const officer: Actor = { userId: "u1", roles: ["officer"], siteIds: ["s1"] };
 const sup: Actor = { userId: "u2", roles: ["supervisor"], siteIds: ["s1"] };
@@ -25,14 +25,6 @@ describe("can()", () => {
   });
   it("reports the widest scope", () => {
     expect(scopeFor({ ...sup, roles: ["supervisor", "operations_manager"] }, "occurrence.read")).toBe("org");
-  });
-});
-
-describe("rolesFromClerk()", () => {
-  it("maps Clerk defaults and custom role keys", () => {
-    expect(rolesFromClerk("org:admin")).toEqual(["company_admin"]);
-    expect(rolesFromClerk("org:member")).toEqual(["officer"]);
-    expect(rolesFromClerk("org:supervisor", ["investigator", "nonsense"])).toEqual(["supervisor", "investigator"]);
   });
 });
 
