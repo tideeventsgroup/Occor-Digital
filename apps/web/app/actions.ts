@@ -26,7 +26,7 @@ export async function demoReset() {
 
 /** Demo mode: accept an invitation link and sign in as the new person. */
 export async function acceptInvite(token: string) {
-  if (authMode !== "demo") redirect("/sign-up");
+  if (authMode !== "demo") redirect("/sign-in");
   const res = acceptDemoInvitation(token);
   if (!res) redirect("/sign-in?invite=used");
   (await cookies()).set(DEMO_COOKIE, res.userId, { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/", maxAge: 60 * 60 * 8 });

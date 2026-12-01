@@ -76,13 +76,13 @@ exception when sqlstate 'P0002' then raise notice 'ok - staff without portal acc
 select pg_temp.as_user('user_aisha');
 insert into public.incidents (id, organisation_id, site_id, title, category, severity, occurred_at, description) values
   ('50000000-0000-4000-8000-000000000009', :'N', :'MSQ', 'Slip in food court', 'Medical', 'Low', now(), 'Customer slipped, first aid given');
-insert into public.attachments (organisation_id, entity, record_id, file_name, content_type, size_bytes, sha256, storage_path, scan_status)
-  values (:'N', 'incidents', '50000000-0000-4000-8000-000000000009', 'photo.jpg', 'image/jpeg', 1000, repeat('a', 64), 'ignored', 'clean');
+insert into public.attachments (organisation_id, entity, record_id, file_name, content_type, size_bytes, sha256, storage_path, content, scan_status)
+  values (:'N', 'incidents', '50000000-0000-4000-8000-000000000009', 'photo.jpg', 'image/jpeg', 1000, repeat('a', 64), 'ignored', '\x00'::bytea, 'clean');
 select pg_temp.ok((select scan_status from public.attachments) = 'pending', 'a new file is always pending until the server scans it');
 select pg_temp.ok((select storage_path from public.attachments) like '00000000-0000-4000-8000-000000000001/incidents/50000000-0000-4000-8000-000000000009/%', 'storage path is set by the database');
 do $$ begin
-  insert into public.attachments (organisation_id, entity, record_id, file_name, content_type, size_bytes, sha256, storage_path)
-  values ('00000000-0000-4000-8000-000000000001', 'incidents', '50000000-0000-4000-8000-000000000003', 'x.jpg', 'image/jpeg', 1, repeat('a', 64), 'x');
+  insert into public.attachments (organisation_id, entity, record_id, file_name, content_type, size_bytes, sha256, storage_path, content)
+  values ('00000000-0000-4000-8000-000000000001', 'incidents', '50000000-0000-4000-8000-000000000003', 'x.jpg', 'image/jpeg', 1, repeat('a', 64), 'x', '\x00'::bytea);
   raise exception 'FAIL: attached a file to a record the officer cannot see';
 exception when insufficient_privilege then raise notice 'ok - cannot attach to a record you cannot see'; end $$;
 do $$ begin
@@ -92,8 +92,8 @@ exception when insufficient_privilege then raise notice 'ok - users cannot chang
 do $$ begin perform public.log_attachment_download((select id from public.attachments limit 1)); raise exception 'FAIL: pending file downloadable';
 exception when sqlstate 'P0002' then raise notice 'ok - a file cannot be downloaded before it is scanned clean'; end $$;
 do $$ begin
-  insert into public.attachments (organisation_id, entity, record_id, file_name, content_type, size_bytes, sha256, storage_path)
-  values ('00000000-0000-4000-8000-000000000001', 'memberships', '10000000-0000-4000-8000-000000000001', 'x.jpg', 'image/jpeg', 1, repeat('a', 64), 'x');
+  insert into public.attachments (organisation_id, entity, record_id, file_name, content_type, size_bytes, sha256, storage_path, content)
+  values ('00000000-0000-4000-8000-000000000001', 'memberships', '10000000-0000-4000-8000-000000000001', 'x.jpg', 'image/jpeg', 1, repeat('a', 64), 'x', '\x00'::bytea);
   raise exception 'FAIL: attached to a non-record table';
 exception when insufficient_privilege or sqlstate '22023' then raise notice 'ok - files only attach to record types that allow them'; end $$;
 reset role;
@@ -122,18 +122,28 @@ do $$ begin
   insert into public.invitations (organisation_id, email, roles) values ('00000000-0000-4000-8000-000000000001', 'boss@example.com', '{owner}');
   raise exception 'FAIL: admin invited an owner';
 exception when insufficient_privilege then raise notice 'ok - only an owner can invite an owner'; end $$;
+select pg_temp.as_user('user_morag');
+select token as "TOK" from public.invitations \gset
 select pg_temp.as_user('user_callum');
 select pg_temp.ok((select count(*) from public.invitations) = 0, 'supervisors cannot see invitations');
+select pg_temp.ok((select count(*) from public.invitations where token = :'TOK') = 0, 'supervisors cannot read invitation links');
 reset role;
 select set_config('request.jwt.claims', '', false);
-insert into public.memberships (organisation_id, user_id, display_name, roles) values (:'N', 'user_jamie', 'Jamie Lindsay', '{officer}');
-select pg_temp.ok(public.accept_invitation(:'N', 'user_jamie', 'jamie@northgate.example'), 'invitation accepted when the person joins');
+select pg_temp.ok(public.accept_invitation(:'TOK', 'user_jamie', 'Jamie Lindsay', 'jamie@northgate.example') = 'northgate', 'invitation accepted when the person joins');
+select pg_temp.ok(public.accept_invitation(:'TOK', 'user_jamie', 'Jamie Lindsay', 'jamie@northgate.example') is null, 'an invitation link works once');
+select pg_temp.ok((select roles from public.memberships where user_id = 'user_jamie') = '{officer}', 'invited role applied');
 select pg_temp.ok((select user_id from public.employees where id = '70000000-0000-4000-8000-000000000001') = 'user_jamie', 'employee record linked to the new sign-in');
 select pg_temp.ok((select count(*) from public.site_assignments sa join public.memberships m on m.id = sa.membership_id where m.user_id = 'user_jamie') = 1, 'invited sites assigned');
+select pg_temp.ok(public.accept_invitation('not-a-token', 'user_x', 'X', 'x@example.com') is null, 'unknown invitation link is refused');
+select pg_temp.ok(public.create_organisation('user_new', 'Harbour Guard Ltd', 'New Owner', 'owner@harbour.example') = 'harbour-guard-ltd', 'new company gets a slug');
+select pg_temp.ok(public.create_organisation('user_new2', 'Harbour Guard Ltd', 'Other Owner', 'o2@harbour.example') = 'harbour-guard-ltd-2', 'duplicate company names get a numbered slug');
+select pg_temp.ok((select roles from public.memberships m join public.organisations o on o.id = m.organisation_id where o.slug = 'harbour-guard-ltd' and m.user_id = 'user_new') = '{owner}', 'the founder is the owner');
 set role authenticated;
 select pg_temp.as_user('user_morag');
-do $$ begin perform public.accept_invitation('00000000-0000-4000-8000-000000000001', 'user_morag', 'x@example.com'); raise exception 'FAIL: user accepted an invitation directly';
-exception when insufficient_privilege then raise notice 'ok - only the webhook can accept invitations'; end $$;
+do $$ begin perform public.accept_invitation('x', 'user_morag', 'x', 'x@example.com'); raise exception 'FAIL: user accepted an invitation directly';
+exception when insufficient_privilege then raise notice 'ok - only the server can accept invitations'; end $$;
+do $$ begin perform public.create_organisation('user_morag', 'Sneaky Ltd', 'x', 'x@example.com'); raise exception 'FAIL: user created an organisation directly';
+exception when insufficient_privilege then raise notice 'ok - only the server can create organisations'; end $$;
 
 -- ---------- live cursor and welfare escalation ----------
 select pg_temp.as_user('user_aisha');

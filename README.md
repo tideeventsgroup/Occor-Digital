@@ -1,6 +1,6 @@
 # OCCUR Security Operations System
 
-Monorepo for the OCCUR product. Next.js on Vercel, Clerk for sign-in and organisations, Supabase (London) for the database.
+Monorepo for the OCCUR product. Next.js on Vercel, Better Auth for sign-in, Supabase Postgres for the database.
 
 ```
 apps/web               Next.js app (App Router). Launchpad, all 20 modules, Control Centre
@@ -34,7 +34,7 @@ pnpm gen:sql                         # regenerate the permission seed, module ta
 
 ## Connect real services
 
-See `docs/SETUP.md`. Copy `apps/web/.env.example` to `apps/web/.env.local` and fill in Clerk and Supabase keys. Each half switches on when its keys are present.
+See `docs/SETUP.md`. Copy `apps/web/.env.example` to `apps/web/.env.local` and set the database and Better Auth values. Live mode switches on when both are present.
 
 ## How a module is built
 

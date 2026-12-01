@@ -1,7 +1,7 @@
 -- Synthetic data only. Two organisations to prove isolation; names match the prototype.
-insert into public.organisations (id, clerk_org_id, slug, name) values
-  ('00000000-0000-4000-8000-000000000001', 'org_demo_northgate', 'northgate', 'Northgate Security'),
-  ('00000000-0000-4000-8000-000000000002', 'org_demo_raven', 'raven', 'Raven Security');
+insert into public.organisations (id, slug, name) values
+  ('00000000-0000-4000-8000-000000000001', 'northgate', 'Northgate Security'),
+  ('00000000-0000-4000-8000-000000000002', 'raven', 'Raven Security');
 
 insert into public.memberships (id, organisation_id, user_id, display_name, email, roles) values
   ('10000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000001', 'user_morag', 'Morag Fraser', 'morag@northgate.example', '{company_admin}'),

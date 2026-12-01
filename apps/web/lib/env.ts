@@ -1,5 +1,6 @@
-/** Demo mode runs without any accounts. Each half switches on when its keys are set. */
-export const authMode: "clerk" | "demo" =
-  process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY && process.env.CLERK_SECRET_KEY ? "clerk" : "demo";
-export const dataMode: "supabase" | "demo" =
-  process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY && authMode === "clerk" ? "supabase" : "demo";
+/**
+ * Demo mode runs without any accounts or database. Live mode switches on when both a database
+ * connection and the Better Auth secret are set.
+ */
+export const authMode: "live" | "demo" = process.env.DATABASE_URL && process.env.BETTER_AUTH_SECRET ? "live" : "demo";
+export const dataMode: "postgres" | "demo" = authMode === "live" ? "postgres" : "demo";

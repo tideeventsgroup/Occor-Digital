@@ -15,8 +15,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ org:
   let orgId: string;
   try { orgId = (await viewerFor(org)).org.id; } catch { return new Response("Not found", { status: 404 }); }
   const r = await repo();
-  const every = dataMode === "supabase" ? 4000 : 1500;
-  const life = dataMode === "supabase" ? 50_000 : 240_000;
+  const every = dataMode === "postgres" ? 4000 : 1500;
+  const life = dataMode === "postgres" ? 50_000 : 240_000;
   const enc = new TextEncoder();
   let timer: ReturnType<typeof setInterval> | undefined;
 

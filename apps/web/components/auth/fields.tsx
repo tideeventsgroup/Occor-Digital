@@ -3,9 +3,9 @@ import { useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNo
 import { Icon } from "@/lib/icon";
 
 /** Text or password field with the design's leading icon and show/hide button. */
-export function Field({ label, id, type = "text", value, onChange, icon = "mail", autoComplete, placeholder, aside, hint, required = true, minLength }: {
+export function Field({ label, id, type = "text", value, onChange, icon = "mail", autoComplete, placeholder, aside, hint, required = true, minLength, name }: {
   label: string; id: string; type?: "text" | "email" | "password"; value: string; onChange: (v: string) => void; icon?: string;
-  autoComplete?: string; placeholder?: string; aside?: ReactNode; hint?: ReactNode; required?: boolean; minLength?: number;
+  autoComplete?: string; placeholder?: string; aside?: ReactNode; hint?: ReactNode; required?: boolean; minLength?: number; name?: string;
 }) {
   const [shown, setShown] = useState(false);
   return (
@@ -13,7 +13,7 @@ export function Field({ label, id, type = "text", value, onChange, icon = "mail"
       <label htmlFor={id}>{label}{aside}</label>
       <div className="ifield">
         <Icon name={icon} size={20} />
-        <input id={id} name={id} type={type === "password" && shown ? "text" : type} value={value} required={required} minLength={minLength}
+        <input id={id} name={name ?? id} type={type === "password" && shown ? "text" : type} value={value} required={required} minLength={minLength}
           placeholder={placeholder} autoComplete={autoComplete} onChange={(e) => onChange(e.target.value)} aria-describedby={hint ? `${id}-hint` : undefined} />
         {type === "password" && (
           <button type="button" className="eye" aria-label={shown ? "Hide password" : "Show password"} aria-pressed={shown} onClick={() => setShown(!shown)}>
@@ -62,7 +62,7 @@ export function OtpBoxes({ value, onChange, onComplete, disabled, ok }: { value:
   );
 }
 
-/** Clerk's password policy for this instance asks for at least 15 characters. */
+/** Passwords need at least 15 characters (matches MIN_PASSWORD in lib/auth.ts). */
 export const MIN_PW = 15;
 
 /** Strength meter and rules from the design. Returns how many of the four rules pass. */

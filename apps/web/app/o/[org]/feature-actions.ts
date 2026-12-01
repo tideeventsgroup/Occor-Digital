@@ -5,7 +5,9 @@ import { redirect } from "next/navigation";
 import { can, entityByKey, permKey, ROLES, scopeFor, type RoleKey } from "@occur/permissions";
 import { checkUpload, inPeriod, invoiceFromHours, mondayOf, payTotals, addDays, ukParts } from "@occur/ops";
 import { payLines } from "@/lib/payroll";
+import { appUrl, emailConfigured, sendEmail } from "@/lib/email";
 import { authMode } from "@/lib/env";
+import { privileged } from "@/lib/db";
 import { scanFile } from "@/lib/scan";
 import { guard, repo, viewerFor } from "@/lib/session";
 import { recordTarget } from "@/lib/target";
@@ -123,42 +125,25 @@ export async function inviteMember(org: string, _p: State, form: FormData): Prom
   const sites = new Set((await r.sites(v.org.id)).map((s) => s.id));
   if (siteIds.some((s) => !sites.has(s))) return { error: "Choose sites from the list." };
 
-  let clerkInvitationId: string | null = null;
-  if (authMode === "clerk") {
-    try {
-      const { auth, clerkClient } = await import("@clerk/nextjs/server");
-      const a = await auth();
-      if (!a.orgId) return { error: "Open your company first, then send the invitation." };
-      const inv = await (await clerkClient()).organizations.createOrganizationInvitation({
-        organizationId: a.orgId, emailAddress: email, inviterUserId: a.userId ?? undefined,
-        role: role === "owner" || role === "company_admin" ? "org:admin" : "org:member",
-        redirectUrl: `${process.env.NEXT_PUBLIC_APP_URL ?? ""}/sign-up`,
-        publicMetadata: { occurRoles: [role] },
-      });
-      clerkInvitationId = inv.id;
-    } catch (err) {
-      return { error: `Clerk could not send the invitation: ${err instanceof Error ? err.message : "unknown error"}` };
-    }
-  }
+  const mail = emailConfigured && authMode === "live";
   try {
-    await r.createInvitation(v.org.id, { email, roles: [role], siteIds, clientId, employeeId, clerkInvitationId });
+    await r.createInvitation(v.org.id, { email, roles: [role], siteIds, clientId, employeeId });
+    if (mail) {
+      const made = (await r.invitations(v.org.id)).find((i) => i.email === email && i.status === "pending");
+      const link = made ? `${appUrl()}/invite/${await inviteToken(v.org.id, made.id)}` : null;
+      if (link && !(await sendEmail(email, `${v.org.name} has invited you to OCCUR`, `${v.name} has invited you to join ${v.org.name} on OCCUR.\n\nOpen this link to set up your sign-in:\n${link}\n\nIf you were not expecting this, ignore this email.`))) return { error: "The invitation was saved but the email could not be sent. Withdraw it below and try again." };
+    }
   } catch (err) {
     return { error: friendly(err) };
   }
   revalidatePath(`/o/${org}/control/users`);
   if (employeeId) revalidatePath(`/o/${org}/apps/workforce/employees/${employeeId}`);
-  return { ok: authMode === "clerk" ? `Invitation emailed to ${email}.` : `Invitation created for ${email}. Open its link below to join as them.` };
+  return { ok: mail ? `Invitation emailed to ${email}.` : `Invitation created for ${email}. Open its link below and send it to them.` };
 }
 
 export async function revokeInvite(org: string, id: string) {
   const v = await guard(org, "users.manage");
   const r = await repo();
-  const inv = (await r.invitations(v.org.id)).find((i) => i.id === id);
-  if (authMode === "clerk" && inv?.clerkInvitationId) {
-    const { auth, clerkClient } = await import("@clerk/nextjs/server");
-    const a = await auth();
-    if (a.orgId) await (await clerkClient()).organizations.revokeOrganizationInvitation({ organizationId: a.orgId, invitationId: inv.clerkInvitationId, requestingUserId: a.userId ?? undefined }).catch(() => undefined);
-  }
   await r.revokeInvitation(v.org.id, id);
   revalidatePath(`/o/${org}/control/users`);
   redirect(`/o/${org}/control/users?revoked=1`);
@@ -178,4 +163,9 @@ export async function portalEnquiry(org: string, _p: State, form: FormData): Pro
   }
   revalidatePath(`/o/${org}/portal`);
   return { ok: `Sent as ${ref}. We will reply here.` };
+}
+
+/** The secret part of an invitation link, read server-side only to put it in the email. */
+async function inviteToken(orgId: string, id: string): Promise<string> {
+  return (await privileged((q) => q(`select token from public.invitations where organisation_id = $1 and id = $2`, [orgId, id])))[0]!.token as string;
 }

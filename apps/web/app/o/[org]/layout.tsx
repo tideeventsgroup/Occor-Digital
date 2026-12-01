@@ -7,7 +7,7 @@ import { Icon } from "@/lib/icon";
 import { repo, viewerFor } from "@/lib/session";
 import { signOut, demoReset } from "@/app/actions";
 import { RailLink } from "@/components/rail-link";
-import { ClerkSignOut, ClerkTopbar } from "@/components/clerk-controls";
+import { AuthSignOut, AuthTopbar } from "@/components/auth-controls";
 
 const initials = (s: string) => s.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join("");
 
@@ -16,6 +16,7 @@ export default async function OrgLayout({ children, params }: { children: ReactN
   const v = await viewerFor(org);
   const r = await repo();
   const brand = await r.branding(v.org.id);
+  const orgs = authMode === "live" ? await r.orgsForUser(v.userId) : [];
   const apps = appsFor(v.actor.roles, await r.appAccess(v.org.id));
   const has = (k: string) => apps.some((a) => a.key === k);
   const base = `/o/${org}`;
@@ -33,8 +34,8 @@ export default async function OrgLayout({ children, params }: { children: ReactN
           {!clientOnly && <RailLink href={`${base}/alerts`} icon="bell" label="Alerts" />}
           {can(v.actor, "client.portal.read") && <RailLink href={`${base}/portal`} icon="building" label="Portal" />}
           {has("control") && <RailLink href={`${base}/control`} icon="m-control" label="Control" />}
-          {authMode === "clerk" ? (
-            <ClerkSignOut />
+          {authMode === "live" ? (
+            <AuthSignOut />
           ) : (
             <form action={signOut} style={{ marginTop: "auto" }}>
               <button className="sr-only-focusable" type="submit" style={{ all: "unset", cursor: "pointer", display: "flex", flexDirection: "column", alignItems: "center", gap: 4, padding: "10px 4px", fontSize: 12, width: "100%" }}>
@@ -48,7 +49,7 @@ export default async function OrgLayout({ children, params }: { children: ReactN
             <a className="brand" href={base} aria-label={`${brand.displayName} home`}>
               {brand.logo.light ? <img src={brand.logo.light} alt="" /> : <span>{brand.displayName === "OCCUR" ? "OCCUR" : brand.displayName}</span>}
             </a>
-            {authMode === "clerk" ? <ClerkTopbar /> : brand.displayName !== v.org.name && <span className="orgchip"><span className="avatar" aria-hidden="true">{initials(v.org.name)}</span><span>{v.org.name}</span></span>}
+            {authMode === "live" ? <AuthTopbar current={org} orgs={orgs} userName={v.name} /> : brand.displayName !== v.org.name && <span className="orgchip"><span className="avatar" aria-hidden="true">{initials(v.org.name)}</span><span>{v.org.name}</span></span>}
             <span className="spacer" />
             {authMode === "demo" && (
               <form action={demoReset}><button className="btn" type="submit" style={{ minHeight: 34, fontSize: 13 }}>Reset demo data</button></form>

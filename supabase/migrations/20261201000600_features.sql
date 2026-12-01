@@ -1,4 +1,4 @@
--- OCCUR 0006: client portal, case-scoped investigators, file attachments, staff invitations,
+-- OCCUR 0006: client portal, case-scoped investigators, file attachments (stored in Postgres), staff invitations,
 -- live update cursor and welfare escalation. Hand-written; the module tables are in 0005 (generated).
 
 -- ---------- client users belong to one client and only reach that client's sites ----------
@@ -56,6 +56,7 @@ create table public.attachments (
   size_bytes integer not null check (size_bytes > 0 and size_bytes <= 4194304),
   sha256 text not null check (sha256 ~ '^[0-9a-f]{64}$'),
   storage_path text not null unique,
+  content bytea not null,          -- file bytes live in Postgres (4 MB cap), so access follows the same row-level security
   scan_status text not null default 'pending' check (scan_status in ('pending', 'clean', 'blocked')),
   scanner text,
   uploaded_by text not null default 'system',
@@ -110,18 +111,6 @@ end $$;
 revoke all on function public.log_attachment_download(uuid) from public;
 grant execute on function public.log_attachment_download(uuid) to authenticated;
 
--- Private storage bucket. Uploads only for a pending attachment row you created; downloads only once clean.
-do $$ begin
-  if exists (select 1 from pg_namespace where nspname = 'storage') then
-    insert into storage.buckets (id, name, public, file_size_limit) values ('attachments', 'attachments', false, 4194304) on conflict (id) do nothing;
-    execute $p$create policy occur_attachments_upload on storage.objects for insert to authenticated with check (
-      bucket_id = 'attachments' and exists (select 1 from public.attachments a
-        where a.storage_path = name and a.uploaded_by = app_private.uid() and a.scan_status = 'pending'))$p$;
-    execute $p$create policy occur_attachments_download on storage.objects for select to authenticated using (
-      bucket_id = 'attachments' and exists (select 1 from public.attachments a where a.storage_path = name and a.scan_status = 'clean'))$p$;
-  end if;
-end $$;
-
 -- ---------- staff invitations ----------
 create table public.invitations (
   id uuid primary key default gen_random_uuid(),
@@ -133,7 +122,7 @@ create table public.invitations (
   client_id uuid,
   employee_id uuid,
   status text not null default 'pending' check (status in ('pending', 'accepted', 'revoked')),
-  clerk_invitation_id text,
+  token text not null unique default encode(extensions.gen_random_bytes(18), 'hex'),
   invited_by text not null default 'system',
   invited_by_name text,
   created_at timestamptz not null default now(),
@@ -177,28 +166,48 @@ create policy invitations_admin on public.invitations for all to authenticated
   with check ((select app_private.has_permission(organisation_id, 'users.manage')));
 grant select, insert, update on public.invitations to authenticated;
 
--- Called by the Clerk webhook (service role) when an invited person joins: applies the invited roles,
--- sites and client, and links their employee record to the new sign-in account.
-create or replace function public.accept_invitation(org uuid, p_user text, p_email text) returns boolean
+-- Server only (the app's privileged connection, never an end user). Called after the invited person has an account:
+-- creates their membership with the invited roles, sites and client, and links their employee record.
+create or replace function public.accept_invitation(p_token text, p_user text, p_name text, p_email text) returns text
 language plpgsql security definer set search_path = '' as $$
-declare inv public.invitations; mid uuid;
+declare inv public.invitations; mid uuid; v_slug text;
 begin
-  select * into inv from public.invitations i where i.organisation_id = org and i.status = 'pending' and i.email = lower(trim(p_email)) limit 1;
-  if inv.id is null then return false; end if;
-  update public.memberships set roles = inv.roles, client_id = inv.client_id,
-    membership_type = case when inv.roles <@ array['client_admin','client_user'] then 'client' else 'staff' end
-  where organisation_id = org and user_id = p_user returning id into mid;
-  if mid is null then return false; end if;
+  select * into inv from public.invitations i where i.token = p_token and i.status = 'pending';
+  if inv.id is null or inv.email <> lower(trim(p_email)) then return null; end if;
+  insert into public.memberships (organisation_id, user_id, display_name, email, roles, client_id, membership_type)
+  values (inv.organisation_id, p_user, coalesce(nullif(trim(p_name), ''), inv.email), inv.email, inv.roles, inv.client_id,
+    case when inv.roles <@ array['client_admin','client_user'] then 'client' else 'staff' end)
+  on conflict (organisation_id, user_id) do update set roles = excluded.roles, client_id = excluded.client_id, membership_type = excluded.membership_type, status = 'active'
+  returning id into mid;
   insert into public.site_assignments (organisation_id, site_id, membership_id)
-    select org, s, mid from unnest(inv.site_ids) s on conflict do nothing;
+    select inv.organisation_id, s, mid from unnest(inv.site_ids) s on conflict do nothing;
   if inv.employee_id is not null then
-    update public.employees set user_id = p_user where organisation_id = org and id = inv.employee_id;
+    update public.employees set user_id = p_user where organisation_id = inv.organisation_id and id = inv.employee_id;
   end if;
   update public.invitations set status = 'accepted', accepted_at = now(), accepted_user_id = p_user where id = inv.id;
-  return true;
+  select o.slug into v_slug from public.organisations o where o.id = inv.organisation_id;
+  return v_slug;
 end $$;
-revoke all on function public.accept_invitation(uuid, text, text) from public, anon, authenticated;
-grant execute on function public.accept_invitation(uuid, text, text) to service_role;
+revoke all on function public.accept_invitation(text, text, text, text) from public, anon, authenticated;
+
+-- Server only: a new security company signs up and becomes the owner of a new organisation.
+create or replace function public.create_organisation(p_user text, p_name text, p_display_name text, p_email text) returns text
+language plpgsql security definer set search_path = '' as $$
+declare base text; v_slug text; n int := 1; org uuid;
+begin
+  if length(trim(coalesce(p_name, ''))) < 2 then raise exception 'company name is required' using errcode = '22023'; end if;
+  base := regexp_replace(lower(trim(p_name)), '[^a-z0-9]+', '-', 'g');
+  base := trim(both '-' from base);
+  if length(base) < 2 then base := 'company'; end if;
+  base := left(base, 36); v_slug := base;
+  while exists (select 1 from public.organisations o where o.slug = v_slug) loop n := n + 1; v_slug := base || '-' || n; end loop;
+  insert into public.organisations (slug, name) values (v_slug, left(trim(p_name), 120)) returning id into org;
+  insert into public.memberships (organisation_id, user_id, display_name, email, roles)
+    values (org, p_user, coalesce(nullif(trim(p_display_name), ''), p_email), lower(p_email), '{owner}');
+  perform app_private.audit(org, 'organisations.created', 'organisations', org::text, '{}');
+  return v_slug;
+end $$;
+revoke all on function public.create_organisation(text, text, text, text) from public, anon, authenticated;
 
 -- ---------- live updates: a cheap "has anything changed?" number for open screens ----------
 create or replace function public.change_cursor(org uuid) returns bigint
@@ -229,6 +238,7 @@ do $$ begin
     create extension if not exists pg_cron;
     perform cron.schedule('occur-welfare-escalation', '* * * * *', 'select app_private.run_welfare_escalation()');
   end if;
+exception when others then raise notice 'pg_cron not scheduled: %', sqlerrm;
 end $$;
 
 -- ---------- client portal: a client-safe view, never the officer's full report ----------

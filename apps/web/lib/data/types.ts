@@ -59,11 +59,10 @@ export interface Invitation {
   invitedByName?: string | null;
   createdAt: string;
   acceptedAt?: string | null;
-  clerkInvitationId?: string | null;
-  /** Demo mode only: the link the person opens to accept (Clerk emails it in live mode). */
-  demoLink?: string | null;
+  /** The link the person opens to accept. Shown to admins only while no email service is set up to send it. */
+  link?: string | null;
 }
-export interface NewInvitation { email: string; roles: RoleKey[]; siteIds: string[]; clientId?: string | null; employeeId?: string | null; clerkInvitationId?: string | null }
+export interface NewInvitation { email: string; roles: RoleKey[]; siteIds: string[]; clientId?: string | null; employeeId?: string | null }
 
 /** What a client user sees: client summaries only, never officers' full reports. */
 export interface PortalData {
@@ -188,7 +187,7 @@ export interface Viewer {
 }
 
 /**
- * Every read and write goes through this interface. The Supabase implementation
+ * Every read and write goes through this interface. The Postgres implementation
  * relies on RLS and RPCs; the demo implementation applies the same rules in memory.
  * Callers must still check permissions first (server actions do), so the UI never
  * offers an action the database would refuse.

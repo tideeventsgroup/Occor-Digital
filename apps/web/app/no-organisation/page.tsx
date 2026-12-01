@@ -3,14 +3,16 @@ import { AuthShell } from "@/components/auth/auth-shell";
 import { NoOrganisation } from "@/components/no-organisation";
 import { redirect } from "next/navigation";
 import { authMode } from "@/lib/env";
-import { identity } from "@/lib/session";
+import { identity, repo } from "@/lib/session";
 
+export const dynamic = "force-dynamic"; // the page depends on who is signed in
 export const metadata = { title: "Choose your company" };
 
 export default async function NoOrg() {
-  if (authMode === "clerk") {
-    if (!(await identity())) redirect("/sign-in");
-    return <NoOrganisation />;
+  if (authMode === "live") {
+    const who = await identity();
+    if (!who) redirect("/sign-in");
+    return <NoOrganisation orgs={await (await repo()).orgsForUser(who.userId)} />;
   }
   return (
     <AuthShell help="Demo mode">

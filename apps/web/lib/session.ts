@@ -1,39 +1,33 @@
 import "server-only";
 import { cache } from "react";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { requirePermission, type PermissionKey, type Target } from "@occur/permissions";
 import { authMode, dataMode } from "./env";
 import { demoRepo } from "./data/demo";
-import { supabaseRepo } from "./data/supabase";
+import { pgRepo } from "./data/pg";
 import type { Repository, Viewer } from "./data/types";
 
 export const DEMO_COOKIE = "occur-demo-user";
 
-interface Identity { userId: string; name: string; email?: string | null; getToken: () => Promise<string | null> }
+interface Identity { userId: string; name: string; email?: string | null }
 
-/** Who is signed in (Clerk, or the demo persona cookie). */
+/** Who is signed in (Better Auth, or the demo persona cookie). */
 export const identity = cache(async (): Promise<Identity | null> => {
-  if (authMode === "clerk") {
-    const { auth, currentUser } = await import("@clerk/nextjs/server");
-    const a = await auth({ treatPendingAsSignedOut: false });
-    if (!a.userId) return null;
-    const u = await currentUser();
-    return {
-      userId: a.userId,
-      name: [u?.firstName, u?.lastName].filter(Boolean).join(" ") || u?.username || "Signed in",
-      email: u?.primaryEmailAddress?.emailAddress,
-      getToken: () => a.getToken(),
-    };
+  if (authMode === "live") {
+    const { auth } = await import("./auth");
+    const session = await auth().api.getSession({ headers: await headers() });
+    if (!session) return null;
+    return { userId: session.user.id, name: session.user.name || "Signed in", email: session.user.email };
   }
   const id = (await cookies()).get(DEMO_COOKIE)?.value;
   if (!id) return null;
-  return { userId: id, name: id, getToken: async () => null };
+  return { userId: id, name: id };
 });
 
 export const repo = cache(async (): Promise<Repository> => {
   const who = await identity();
-  return dataMode === "supabase" && who ? supabaseRepo(who.getToken, who.userId) : demoRepo(who?.userId ?? null);
+  return dataMode === "postgres" && who ? pgRepo(who.userId) : demoRepo(who?.userId ?? null);
 });
 
 /**
