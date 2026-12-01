@@ -3,8 +3,9 @@ import { Analytics } from "@/components/modules/analytics";
 import { Chat } from "@/components/modules/chat";
 import { ClockPanel } from "@/components/modules/clock";
 import { LiveBoard } from "@/components/modules/board";
+import { RotaGrid } from "@/components/modules/rota-grid";
 
-export default async function ModuleHome({ params, searchParams }: { params: Promise<{ org: string; key: string }>; searchParams: Promise<{ channel?: string; clock?: string }> }) {
+export default async function ModuleHome({ params, searchParams }: { params: Promise<{ org: string; key: string }>; searchParams: Promise<{ channel?: string; clock?: string; week?: string; site?: string; published?: string }> }) {
   const { org, key } = await params;
   const sp = await searchParams;
   const { v, r, m, entities } = await moduleContext(org, key);
@@ -16,6 +17,7 @@ export default async function ModuleHome({ params, searchParams }: { params: Pro
     <>
       {key === "attendance" && <ClockPanel org={org} done={sp.clock} />}
       {key === "operations" && <LiveBoard org={org} />}
+      {key === "scheduling" && <RotaGrid org={org} week={sp.week} site={sp.site} published={sp.published} />}
       {counts.map(({ e, rows }) => (
         <section key={e.key} aria-label={e.plural} style={{ marginBottom: 6 }}>
           <h2 style={{ fontSize: 16, margin: "0 0 8px" }}>{e.plural}</h2>

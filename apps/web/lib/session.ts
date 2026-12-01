@@ -54,7 +54,7 @@ export const viewerFor = cache(async (orgSlug: string): Promise<Viewer> => {
     email: member.email ?? who.email,
     org,
     member,
-    actor: { userId: who.userId, roles: member.roles, siteIds: member.siteIds, status: member.status },
+    actor: { userId: who.userId, roles: member.roles, siteIds: member.siteIds, caseIds: member.caseIds, status: member.status },
   };
 });
 

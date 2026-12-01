@@ -2,7 +2,8 @@ import "server-only";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { normalise, type BrandConfig } from "@occur/branding";
 import { entityByKey, type EntityDef, type RoleKey } from "@occur/permissions";
-import type { AppAccess, Category, Entry, Member, RecordRow, Repository } from "./types";
+import { adminClient } from "./admin";
+import type { AppAccess, Attachment, Category, Entry, Invitation, Member, PortalData, RecordRow, Repository } from "./types";
 
 /**
  * Supabase implementation. Every call runs as the signed-in user: the Clerk session token
@@ -28,6 +29,15 @@ export function supabaseRepo(getToken: () => Promise<string | null>, me: string)
   const toMember = (m: any): Member => ({
     id: m.id, organisationId: m.organisation_id, userId: m.user_id, name: m.display_name, email: m.email,
     roles: m.roles, status: m.status, siteIds: (m.site_assignments ?? []).map((s: any) => s.site_id),
+    clientId: m.client_id ?? null, caseIds: (m.case_assignments ?? []).map((c: any) => c.case_id),
+  });
+  const toAtt = (a: any): Attachment => ({
+    id: a.id, entity: a.entity, recordId: a.record_id, fileName: a.file_name, contentType: a.content_type, sizeBytes: a.size_bytes,
+    sha256: a.sha256, scanStatus: a.scan_status, scanner: a.scanner, uploadedByName: a.uploaded_by_name, createdAt: a.created_at,
+  });
+  const toInv = (i: any): Invitation => ({
+    id: i.id, email: i.email, roles: i.roles, siteIds: i.site_ids ?? [], clientId: i.client_id, employeeId: i.employee_id, status: i.status, clerkInvitationId: i.clerk_invitation_id,
+    invitedByName: i.invited_by_name, createdAt: i.created_at, acceptedAt: i.accepted_at,
   });
 
   return {
@@ -39,8 +49,11 @@ export function supabaseRepo(getToken: () => Promise<string | null>, me: string)
       return must(await sb.from("organisations").select("id, slug, name").eq("slug", slug).maybeSingle());
     },
     async membership(orgId, userId) {
-      const m = must(await sb.from("memberships").select("*, site_assignments(site_id)").eq("organisation_id", orgId).eq("user_id", userId).maybeSingle());
-      return m ? toMember(m) : null;
+      const m = must(await sb.from("memberships").select("*, site_assignments(site_id), case_assignments(case_id)").eq("organisation_id", orgId).eq("user_id", userId).maybeSingle()) as any;
+      if (!m) return null;
+      const mem = toMember(m);
+      if (mem.clientId) mem.siteIds = ((must(await sb.from("sites").select("id").eq("organisation_id", orgId).eq("client_id", mem.clientId)) as any[]) ?? []).map((x) => x.id);
+      return mem;
     },
     async members(orgId) {
       return (must(await sb.from("memberships").select("*, site_assignments(site_id)").eq("organisation_id", orgId).order("display_name")) as any[]).map(toMember);
@@ -160,6 +173,77 @@ export function supabaseRepo(getToken: () => Promise<string | null>, me: string)
     async clockOut(_orgId, entryId) {
       must(await sb.rpc("clock_out", { p_entry: entryId }));
     },
+
+    async caseTeam(orgId, caseId) {
+      const rows = must(await sb.from("case_assignments").select("memberships(*)").eq("organisation_id", orgId).eq("case_id", caseId)) as any[];
+      return rows.map((r) => r.memberships).filter(Boolean).map(toMember);
+    },
+    async investigators(orgId) {
+      return (must(await sb.from("memberships").select("*").eq("organisation_id", orgId).eq("status", "active").contains("roles", ["investigator"]).order("display_name")) as any[]).map(toMember);
+    },
+    async setCaseAssignment(orgId, caseId, membershipId, assigned) {
+      if (assigned) must(await sb.from("case_assignments").upsert({ organisation_id: orgId, case_id: caseId, membership_id: membershipId, assigned_by: me }, { onConflict: "case_id,membership_id", ignoreDuplicates: true }));
+      else must(await sb.from("case_assignments").delete().eq("organisation_id", orgId).eq("case_id", caseId).eq("membership_id", membershipId));
+    },
+
+    async attachments(orgId, entity, recordId) {
+      return (must(await sb.from("attachments").select("*").eq("organisation_id", orgId).eq("entity", entity).eq("record_id", recordId).order("created_at")) as any[]).map(toAtt);
+    },
+    async addAttachment(orgId, f) {
+      if (f.scan.status === "blocked") throw new Error("This file was blocked by the malware check.");
+      const me_ = must(await sb.from("memberships").select("display_name").eq("organisation_id", orgId).eq("user_id", me).maybeSingle()) as any;
+      const row = must(await sb.from("attachments").insert({
+        organisation_id: orgId, entity: f.entity, record_id: f.recordId, file_name: f.fileName, content_type: f.contentType,
+        size_bytes: f.bytes.byteLength, sha256: f.sha256, storage_path: "set-by-database", uploaded_by_name: me_?.display_name ?? null,
+      }).select("*").single()) as any;
+      const up = await sb.storage.from("attachments").upload(row.storage_path, f.bytes, { contentType: f.contentType, upsert: false });
+      if (up.error) throw new Error("The file could not be stored. Try again.");
+      // Only the server may mark a file clean. Without the service key it stays pending (not downloadable).
+      const admin = adminClient();
+      if (admin && f.scan.status === "clean") {
+        const { error } = await admin.from("attachments").update({ scan_status: "clean", scanner: f.scan.scanner }).eq("id", row.id);
+        if (!error) { row.scan_status = "clean"; row.scanner = f.scan.scanner; }
+      }
+      return toAtt(row);
+    },
+    async openAttachment(orgId, id) {
+      const a = must(await sb.from("attachments").select("*").eq("organisation_id", orgId).eq("id", id).eq("scan_status", "clean").maybeSingle()) as any;
+      if (!a) return null;
+      must(await sb.rpc("log_attachment_download", { p_id: id }));
+      const signed = await sb.storage.from("attachments").createSignedUrl(a.storage_path, 60, { download: a.file_name });
+      if (signed.error) return null;
+      return { attachment: toAtt(a), url: signed.data.signedUrl };
+    },
+
+    async invitations(orgId) {
+      return (must(await sb.from("invitations").select("*").eq("organisation_id", orgId).order("created_at", { ascending: false }).limit(200)) as any[]).map(toInv);
+    },
+    async createInvitation(orgId, i) {
+      const me_ = must(await sb.from("memberships").select("display_name").eq("organisation_id", orgId).eq("user_id", me).maybeSingle()) as any;
+      return toInv(must(await sb.from("invitations").insert({
+        organisation_id: orgId, email: i.email, roles: i.roles, site_ids: i.siteIds, client_id: i.clientId ?? null, employee_id: i.employeeId ?? null,
+        clerk_invitation_id: i.clerkInvitationId ?? null, invited_by_name: me_?.display_name ?? null,
+      }).select("*").single()));
+    },
+    async revokeInvitation(orgId, id) {
+      must(await sb.from("invitations").update({ status: "revoked" }).eq("organisation_id", orgId).eq("id", id).eq("status", "pending").select("id").single());
+    },
+
+    async portal(orgId): Promise<PortalData> {
+      const p = must(await sb.rpc("client_portal", { org: orgId })) as any;
+      return {
+        client: p.client, sites: p.sites,
+        incidents: (p.incidents as any[]).map((x) => ({ id: x.id, reference: x.reference, siteId: x.site_id, category: x.category, severity: x.severity, occurredAt: x.occurred_at, status: x.status, summary: x.summary })),
+        enquiries: (p.enquiries as any[]).map((x) => ({ id: x.id, reference: x.reference, subject: x.subject, body: x.body, answer: x.answer, status: x.status, createdAt: x.created_at })),
+        stats: { hours30d: Number(p.stats.hours_30d ?? 0), patrols30d: Number(p.stats.patrols_30d ?? 0), incidents30d: Number(p.stats.incidents_30d ?? 0) },
+      };
+    },
+    async raiseEnquiry(orgId, subject, body) {
+      return must(await sb.rpc("client_raise_enquiry", { org: orgId, p_subject: subject, p_body: body })) as string;
+    },
+
+    async changeCursor(orgId) { return String(must(await sb.rpc("change_cursor", { org: orgId })) ?? 0); },
+    async runWelfareEscalation() { return 0; }, // pg_cron runs app_private.run_welfare_escalation() every minute
   };
 }
 

@@ -67,14 +67,24 @@ export function seedRecords(N: string, R: string): RecordStore {
   add("shifts", N, { post: "Reception", employee_id: eRoss, starts_at: at(0, 7), ends_at: at(0, 19) }, { siteId: "site_hpo", status: "published" });
   const shOpen = add("shifts", N, { post: "Main entrance", starts_at: at(1, 18), ends_at: at(2, 6), notes: "Open shift: night cover." }, { siteId: "site_msq", status: "published" });
   add("shifts", N, { post: "Main entrance", employee_id: eJamie, starts_at: at(2, 6), ends_at: at(2, 18) }, { siteId: "site_msq" });
+  add("shifts", N, { post: "Control room", employee_id: eAisha, starts_at: at(1, 1), ends_at: at(1, 9), notes: "Cover for sickness." }, { siteId: "site_msq" });
   add("swap_requests", N, { shift_id: shOpen, kind: "Pick up open shift", reason: "Can cover tomorrow night." }, { by: "user_aisha" });
   add("time_entries", N, { employee_id: eAisha, shift_id: shToday, clock_in: at(-1, 5, 56), clock_out: at(-1, 18, 4), method: "Phone" }, { siteId: "site_msq", status: "submitted", by: "user_aisha", when: at(-1, 5, 56) });
   add("time_entries", N, { employee_id: eRoss, clock_in: at(0, 6, 55), method: "Phone" }, { siteId: "site_hpo", status: "open", by: "user_ross", when: at(0, 6, 55) });
   add("time_entries", N, { employee_id: eJamie, clock_in: at(-2, 6, 40), clock_out: at(-2, 18, 0), method: "Supervisor", exception: "Clocked in 20 minutes early" }, { siteId: "site_msq", status: "queried", by: "user_callum", when: at(-2, 6, 40) });
+  for (let d = -14; d <= -2; d++) {
+    if (d % 7 === 0) continue;
+    add("time_entries", N, { employee_id: eAisha, clock_in: at(d, 6), clock_out: at(d, 18), break_minutes: 30, method: "Phone" }, { siteId: "site_msq", status: "approved", by: "user_aisha", when: at(d, 6) });
+    if (d % 2 === 0) add("time_entries", N, { employee_id: eRoss, clock_in: at(d, 19), clock_out: at(d + 1, 7), break_minutes: 30, method: "Phone" }, { siteId: "site_hpo", status: "approved", by: "user_ross", when: at(d, 19) });
+  }
   add("pay_rates", N, { name: "Base rate", applies_to: "Base rate", rate: 12.6, multiplier: 1 });
+  add("pay_rates", N, { name: "Weekend", applies_to: "Weekend", multiplier: 1.15 });
+  add("pay_rates", N, { name: "Overtime over 48 hours", applies_to: "Overtime", multiplier: 1.5 });
+  add("pay_rates", N, { name: "Merchant Square premium", applies_to: "Site premium", rate: 0.5, site_id_ref: "site_msq" });
   add("pay_rates", N, { name: "Nights 22:00–06:00", applies_to: "Night", multiplier: 1.1 });
   add("pay_rates", N, { name: "Bank holiday", applies_to: "Bank holiday", multiplier: 1.5 });
-  add("pay_runs", N, { period_start: date(-30), period_end: date(-1), hours: 1412, gross: 18904.5, export_to: "BrightPay" });
+  add("pay_runs", N, { period_start: date(-30), period_end: date(-1), hours: 1412, gross: 18904.5, bank_holidays: "Scotland", export_to: "BrightPay" }, { status: "exported" });
+  add("pay_runs", N, { period_start: date(-14), period_end: date(-1), bank_holidays: "Scotland", overtime_after: 48, export_to: "CSV" });
   const vac = add("vacancies", N, { title: "Door supervisor (nights)", site_id_ref: "site_msq", licence: "Door supervision", positions: 2, description: "Four on, four off. SIA door supervisor licence required." });
   add("applicants", N, { vacancy_id: vac, full_name: "Sam Ferguson", email: "sam@example.com", sia_licence: "1015 0000 0000 0001", bs7858_id: true, bs7858_rtw: true }, { status: "vetting" });
   add("applicants", N, { vacancy_id: vac, full_name: "Priya Shah", email: "priya@example.com" }, { status: "screening" });
@@ -84,7 +94,9 @@ export function seedRecords(N: string, R: string): RecordStore {
   const inc1 = add("incidents", N, { title: "Shoplifting at the pharmacy", category: "Theft", severity: "Medium", occurred_at: at(-1, 15, 20), description: "Male left the pharmacy with unpaid items. Stopped at the north exit, items recovered.", action_taken: "Police called, CCTV saved.", police_ref: "PS-20261129-0001", client_summary: "Theft at the pharmacy, items recovered, police attended." }, { siteId: "site_msq", status: "under_review", by: "user_aisha", when: at(-1, 15, 40) });
   add("incidents", N, { title: "Fire exit 3 blocked by stock cages", category: "Other", severity: "High", occurred_at: at(0, 13, 36), description: "East corridor fire exit blocked. Store manager told, cages moved." }, { siteId: "site_msq", by: "user_callum", when: at(0, 13, 40) });
   add("incidents", N, { title: "Damage to car park barrier", category: "Damage", severity: "Low", occurred_at: at(0, 8, 10), description: "Delivery van clipped the level 1 exit barrier." }, { siteId: "site_hpo", by: "user_ross", when: at(0, 8, 20) });
-  const case1 = add("cases", N, { title: "Repeat thefts at the pharmacy", incident_id: inc1, lead: "Morag Fraser", scope: "Link the November thefts and prepare a pack for the police." });
+  const case1 = add("cases", N, { title: "Repeat thefts at the pharmacy", incident_id: inc1, lead: "Ines Murray", scope: "Link the November thefts and prepare a pack for the police." }, { id: "case_thefts" });
+  const case2 = add("cases", N, { title: "Complaint about officer conduct", lead: "Morag Fraser", scope: "Confidential HR investigation. Restricted to the lead." }, { id: "case_complaint" });
+  add("evidence", N, { case_id: case2, description: "Complainant's email", kind: "Document", location: "HR file", restricted: true });
   add("evidence", N, { case_id: case1, description: "CCTV north exit 15:15–15:30", kind: "CCTV export", location: "Evidence locker 2", sha256: "9f2c…e1a0", restricted: true });
   const r1 = add("patrol_routes", N, { name: "External perimeter", checkpoints: 12, frequency: "Every 2 hours", instructions: "Check fire exits, bin store, loading bay shutters." }, { siteId: "site_msq" });
   add("patrol_routes", N, { name: "Car park levels 1–3", checkpoints: 9, frequency: "Every 3 hours" }, { siteId: "site_hpo" });

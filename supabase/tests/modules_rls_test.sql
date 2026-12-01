@@ -16,19 +16,19 @@ insert into public.site_instructions (organisation_id, site_id, title, version, 
 insert into public.clients (organisation_id, name, contact_name, email, phone, address, portal_enabled) values ('00000000-0000-4000-8000-000000000001', 'Test Name', 'Test Main contact', 'test@example.com', 'Test Phone', 'Test Address', true) returning id as clients_id \gset
 insert into public.enquiries (organisation_id, client_id, subject, body, answer) values ('00000000-0000-4000-8000-000000000001', :'clients_id', 'Test Subject', 'Test Details', 'Test Answer') returning id as enquiries_id \gset
 insert into public.contracts (organisation_id, title, client_id, site_id_ref, start_date, end_date, weekly_hours, charge_rate, service_levels) values ('00000000-0000-4000-8000-000000000001', 'Test Title', :'clients_id', :'sites_id', current_date, current_date, 1, 10.00, 'Test Service levels') returning id as contracts_id \gset
-insert into public.invoices (organisation_id, client_id, contract_id, period_start, period_end, hours, amount) values ('00000000-0000-4000-8000-000000000001', :'clients_id', :'contracts_id', current_date, current_date, 1, 10.00) returning id as invoices_id \gset
+insert into public.invoices (organisation_id, client_id, contract_id, period_start, period_end, hours, amount, vat, total) values ('00000000-0000-4000-8000-000000000001', :'clients_id', :'contracts_id', current_date, current_date, 1, 10.00, 10.00, 10.00) returning id as invoices_id \gset
 insert into public.budgets (organisation_id, site_id, month, budget_hours, budget_cost, notes) values ('00000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001', current_date, 1, 10.00, 'Test Notes') returning id as budgets_id \gset
 insert into public.budgets (organisation_id, site_id, month, budget_hours, budget_cost, notes) values ('00000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000002', current_date, 1, 10.00, 'Test Notes');
-insert into public.employees (organisation_id, full_name, email, phone, job_title, employment, start_date, user_id, notes) values ('00000000-0000-4000-8000-000000000001', 'Test Full name', 'test@example.com', 'Test Phone', 'Test Job title', 'Full time', current_date, 'Test Sign-in account', 'Test Notes') returning id as employees_id \gset
+insert into public.employees (organisation_id, full_name, email, phone, job_title, employment, start_date, hourly_rate, user_id, notes) values ('00000000-0000-4000-8000-000000000001', 'Test Full name', 'test@example.com', 'Test Phone', 'Test Job title', 'Full time', current_date, 10.00, 'Test Sign-in account', 'Test Notes') returning id as employees_id \gset
 insert into public.leave_requests (organisation_id, leave_type, start_date, end_date, reason, decision_note) values ('00000000-0000-4000-8000-000000000001', 'Annual leave', current_date, current_date, 'Test Notes', 'Test Decision note') returning id as leave_requests_id \gset
 insert into public.reviews (organisation_id, employee_id, kind, summary, details) values ('00000000-0000-4000-8000-000000000001', :'employees_id', 'Commendation', 'Test Summary', 'Test Details') returning id as reviews_id \gset
 insert into public.shifts (organisation_id, site_id, post, employee_id, starts_at, ends_at, notes) values ('00000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001', 'Test Post', :'employees_id', now(), now(), 'Test Notes') returning id as shifts_id \gset
 insert into public.shifts (organisation_id, site_id, post, employee_id, starts_at, ends_at, notes) values ('00000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000002', 'Test Post', :'employees_id', now(), now(), 'Test Notes');
 insert into public.swap_requests (organisation_id, shift_id, kind, reason) values ('00000000-0000-4000-8000-000000000001', :'shifts_id', 'Swap', 'Test Reason') returning id as swap_requests_id \gset
-insert into public.time_entries (organisation_id, site_id, employee_id, shift_id, clock_in, clock_out, method, exception) values ('00000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001', :'employees_id', :'shifts_id', now(), now(), 'Phone', 'Test Exception') returning id as time_entries_id \gset
-insert into public.time_entries (organisation_id, site_id, employee_id, shift_id, clock_in, clock_out, method, exception) values ('00000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000002', :'employees_id', :'shifts_id', now(), now(), 'Phone', 'Test Exception');
-insert into public.pay_rates (organisation_id, name, applies_to, rate, multiplier) values ('00000000-0000-4000-8000-000000000001', 'Test Name', 'Base rate', 10.00, 1) returning id as pay_rates_id \gset
-insert into public.pay_runs (organisation_id, period_start, period_end, hours, gross, export_to) values ('00000000-0000-4000-8000-000000000001', current_date, current_date, 1, 10.00, 'Sage') returning id as pay_runs_id \gset
+insert into public.time_entries (organisation_id, site_id, employee_id, shift_id, clock_in, clock_out, break_minutes, method, exception) values ('00000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001', :'employees_id', :'shifts_id', now(), now(), 1, 'Phone', 'Test Exception') returning id as time_entries_id \gset
+insert into public.time_entries (organisation_id, site_id, employee_id, shift_id, clock_in, clock_out, break_minutes, method, exception) values ('00000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000002', :'employees_id', :'shifts_id', now(), now(), 1, 'Phone', 'Test Exception');
+insert into public.pay_rates (organisation_id, name, applies_to, rate, multiplier, site_id_ref) values ('00000000-0000-4000-8000-000000000001', 'Test Name', 'Base rate', 10.00, 1, :'sites_id') returning id as pay_rates_id \gset
+insert into public.pay_runs (organisation_id, period_start, period_end, hours, gross, bank_holidays, overtime_after, export_to) values ('00000000-0000-4000-8000-000000000001', current_date, current_date, 1, 10.00, 'Scotland', 1, 'Sage') returning id as pay_runs_id \gset
 insert into public.vacancies (organisation_id, title, site_id_ref, licence, positions, description) values ('00000000-0000-4000-8000-000000000001', 'Test Title', :'sites_id', 'Door supervision', 1, 'Test Description') returning id as vacancies_id \gset
 insert into public.applicants (organisation_id, vacancy_id, full_name, email, phone, sia_licence, bs7858_id, bs7858_history, bs7858_dbs, bs7858_rtw) values ('00000000-0000-4000-8000-000000000001', :'vacancies_id', 'Test Full name', 'test@example.com', 'Test Phone', 'Test SIA licence number', true, true, true, true) returning id as applicants_id \gset
 insert into public.handovers (organisation_id, site_id, summary, from_name, to_name, keys_radios, notes) values ('00000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001', 'Test Summary', 'Test Handed over by', 'Test Taken over by', 'Test Keys and radios', 'Test Open issues') returning id as handovers_id \gset
@@ -124,7 +124,7 @@ do $$ begin
   raise exception 'FAIL: contracts written into another organisation';
 exception when insufficient_privilege or foreign_key_violation then raise notice 'ok - contracts: cannot write into another organisation'; end $$;
 do $$ begin
-  insert into public.invoices (organisation_id, period_start, period_end, hours, amount) values ('00000000-0000-4000-8000-000000000001', current_date, current_date, 1, 10.00);
+  insert into public.invoices (organisation_id, period_start, period_end, hours, amount, vat, total) values ('00000000-0000-4000-8000-000000000001', current_date, current_date, 1, 10.00, 10.00, 10.00);
   raise exception 'FAIL: invoices written into another organisation';
 exception when insufficient_privilege or foreign_key_violation then raise notice 'ok - invoices: cannot write into another organisation'; end $$;
 do $$ begin
@@ -132,7 +132,7 @@ do $$ begin
   raise exception 'FAIL: budgets written into another organisation';
 exception when insufficient_privilege or foreign_key_violation then raise notice 'ok - budgets: cannot write into another organisation'; end $$;
 do $$ begin
-  insert into public.employees (organisation_id, full_name, email, phone, job_title, employment, start_date, user_id, notes) values ('00000000-0000-4000-8000-000000000001', 'Test Full name', 'test@example.com', 'Test Phone', 'Test Job title', 'Full time', current_date, 'Test Sign-in account', 'Test Notes');
+  insert into public.employees (organisation_id, full_name, email, phone, job_title, employment, start_date, hourly_rate, user_id, notes) values ('00000000-0000-4000-8000-000000000001', 'Test Full name', 'test@example.com', 'Test Phone', 'Test Job title', 'Full time', current_date, 10.00, 'Test Sign-in account', 'Test Notes');
   raise exception 'FAIL: employees written into another organisation';
 exception when insufficient_privilege or foreign_key_violation then raise notice 'ok - employees: cannot write into another organisation'; end $$;
 do $$ begin
@@ -152,7 +152,7 @@ do $$ begin
   raise exception 'FAIL: swap_requests written into another organisation';
 exception when insufficient_privilege or foreign_key_violation then raise notice 'ok - swap_requests: cannot write into another organisation'; end $$;
 do $$ begin
-  insert into public.time_entries (organisation_id, site_id, clock_in, clock_out, method, exception) values ('00000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001', now(), now(), 'Phone', 'Test Exception');
+  insert into public.time_entries (organisation_id, site_id, clock_in, clock_out, break_minutes, method, exception) values ('00000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001', now(), now(), 1, 'Phone', 'Test Exception');
   raise exception 'FAIL: time_entries written into another organisation';
 exception when insufficient_privilege or foreign_key_violation then raise notice 'ok - time_entries: cannot write into another organisation'; end $$;
 do $$ begin
@@ -160,7 +160,7 @@ do $$ begin
   raise exception 'FAIL: pay_rates written into another organisation';
 exception when insufficient_privilege or foreign_key_violation then raise notice 'ok - pay_rates: cannot write into another organisation'; end $$;
 do $$ begin
-  insert into public.pay_runs (organisation_id, period_start, period_end, hours, gross, export_to) values ('00000000-0000-4000-8000-000000000001', current_date, current_date, 1, 10.00, 'Sage');
+  insert into public.pay_runs (organisation_id, period_start, period_end, hours, gross, bank_holidays, overtime_after, export_to) values ('00000000-0000-4000-8000-000000000001', current_date, current_date, 1, 10.00, 'Scotland', 1, 'Sage');
   raise exception 'FAIL: pay_runs written into another organisation';
 exception when insufficient_privilege or foreign_key_violation then raise notice 'ok - pay_runs: cannot write into another organisation'; end $$;
 do $$ begin

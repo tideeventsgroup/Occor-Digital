@@ -26,6 +26,9 @@ importers:
       '@occur/modules':
         specifier: workspace:*
         version: link:../../packages/modules
+      '@occur/ops':
+        specifier: workspace:*
+        version: link:../../packages/ops
       '@occur/permissions':
         specifier: workspace:*
         version: link:../../packages/permissions
@@ -84,6 +87,15 @@ importers:
       '@occur/permissions':
         specifier: workspace:*
         version: link:../permissions
+    devDependencies:
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
+      vitest:
+        specifier: 3.2.7
+        version: 3.2.7(@types/node@22.20.7)(jiti@2.7.0)(lightningcss@1.33.0)
+
+  packages/ops:
     devDependencies:
       typescript:
         specifier: 5.9.3

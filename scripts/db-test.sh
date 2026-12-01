@@ -14,3 +14,4 @@ for f in supabase/migrations/*.sql; do echo "migrate $f"; $P -f "$f"; done
 $P -f supabase/seed.sql
 $P -t -f supabase/tests/rls_isolation_test.sql 2>&1 | sed -n "s/^psql:[^ ]* NOTICE:  /  /p; /PASSED/p; /ERROR/p"
 $P -t -f supabase/tests/modules_rls_test.sql 2>&1 | sed -n "s/^psql:[^ ]* NOTICE:  /  /p; /PASSED/p; /ERROR/p"
+$P -t -f supabase/tests/features_test.sql 2>&1 | sed -n "s/^psql:[^ ]* NOTICE:  /  /p; /PASSED/p; /ERROR/p"

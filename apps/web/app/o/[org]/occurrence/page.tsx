@@ -5,6 +5,7 @@ import { Icon } from "@/lib/icon";
 import { guard, repo } from "@/lib/session";
 import { ActionForm, Submit } from "@/components/forms";
 import { submitEntry, verifyBook } from "./actions";
+import { Live } from "@/components/live";
 
 export const metadata = { title: "Occurrence book" };
 
@@ -27,6 +28,7 @@ export default async function OccurrenceBook({ params, searchParams }: { params:
           <h1>Occurrence book</h1>
           <p>{book ? `${book.siteName} · ${book.name} · ${day(today)}` : "No books you can open yet"}</p>
         </div>
+        <Live org={org} />
         {book && (
           <ActionForm action={verifyBook.bind(null, org, book.id)} className="row">
             <Submit primary={false}><Icon name="lock" size={16} /> Verify book</Submit>

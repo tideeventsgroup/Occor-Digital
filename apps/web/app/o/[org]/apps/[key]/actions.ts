@@ -4,6 +4,17 @@ import { redirect } from "next/navigation";
 import { can, canMove, entityByKey, parseRecordInput, permKey, type EntityDef } from "@occur/permissions";
 import { fromLocalInput } from "@/lib/format";
 import { guard, repo, viewerFor } from "@/lib/session";
+import { recordTarget } from "@/lib/target";
+import { conflictsForShift } from "@/lib/rota";
+import type { RecordData } from "@occur/permissions";
+import type { Viewer } from "@/lib/data/types";
+
+/** Rota rule: an officer cannot be booked on two shifts at once. Other checks are warnings shown on the shift. */
+async function doubleBooking(v: Viewer, id: string, siteId: string | null | undefined, d: RecordData): Promise<string | null> {
+  if (!d.employee_id || !d.starts_at || !d.ends_at) return null;
+  const c = await conflictsForShift(v, await repo(), { id, employeeId: String(d.employee_id), siteId: siteId ?? "", post: String(d.post ?? ""), startsAt: String(d.starts_at), endsAt: String(d.ends_at) });
+  return c.find((x) => x.blocking)?.message.replace("Double booked", "This officer is already booked") ?? null;
+}
 
 export type FormState = { error?: string; ok?: string } | undefined;
 
@@ -16,8 +27,7 @@ function entityIn(key: string, entity: string): EntityDef {
   return e;
 }
 
-const target = (e: EntityDef, row: { id: string; siteId?: string | null; createdBy: string }) =>
-  ({ siteId: e.key === "sites" ? row.id : e.siteScoped ? row.siteId ?? undefined : undefined, authorId: row.createdBy });
+const target = recordTarget;
 
 export async function createRecord(org: string, key: string, entity: string, _prev: FormState, form: FormData): Promise<FormState> {
   const e = entityIn(key, entity);
@@ -28,6 +38,7 @@ export async function createRecord(org: string, key: string, entity: string, _pr
   if (e.fields.some((f) => f.key === "author_name")) raw.author_name = v.name; // never trust a typed author
   const parsed = parseRecordInput(e, raw, { toIso: fromLocalInput });
   if (!parsed.ok) return { error: parsed.error };
+  if (e.key === "shifts") { const clash = await doubleBooking(v, "new", siteId, parsed.data); if (clash) return { error: clash }; }
   let id: string;
   try {
     id = (await (await repo()).createRecord(v.org.id, e.key, { siteId, data: parsed.data })).id;
@@ -49,6 +60,7 @@ export async function updateRecord(org: string, key: string, entity: string, id:
   if (e.fields.some((f) => f.key === "author_name")) raw.author_name = row.data.author_name;
   const parsed = parseRecordInput(e, raw, { toIso: fromLocalInput });
   if (!parsed.ok) return { error: parsed.error };
+  if (e.key === "shifts") { const clash = await doubleBooking(v, id, row.siteId, parsed.data); if (clash) return { error: clash }; }
   try {
     await r.updateRecord(v.org.id, e.key, id, parsed.data);
   } catch (err) {
