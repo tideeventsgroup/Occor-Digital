@@ -1,7 +1,7 @@
 "use client";
 import { useState, type FormEvent } from "react";
 import { useSearchParams } from "next/navigation";
-import { useSignIn } from "@clerk/nextjs/legacy";
+import { useAuth, useSignIn } from "@clerk/nextjs";
 import { Icon } from "@/lib/icon";
 import { AuthShell } from "@/components/auth/auth-shell";
 import { Field, MIN_PW, OtpBoxes, PasswordMeter, strength } from "@/components/auth/fields";
@@ -10,8 +10,8 @@ type Step = "password" | "code" | "forgot" | "sent" | "reset";
 type Factor = "email_code" | "totp" | "phone_code";
 
 function message(err: unknown): string {
-  const e = (err as { errors?: { longMessage?: string; message?: string }[] })?.errors?.[0];
-  return e?.longMessage || e?.message || "Something went wrong. Please try again.";
+  const e = err as { errors?: { longMessage?: string; message?: string }[]; longMessage?: string; message?: string };
+  return e?.errors?.[0]?.longMessage || e?.longMessage || e?.errors?.[0]?.message || e?.message || "Something went wrong. Please try again.";
 }
 
 /** Only follow same-site paths, never an address someone put in the link. */
@@ -21,9 +21,13 @@ function safeNext(raw: string | null): string {
 
 const Spinner = () => <span className="spin" aria-hidden="true"></span>;
 
-/** OCCUR's own sign-in screens (from the design), built on Clerk's custom-flow hooks. Clerk still does the authentication. */
+/**
+ * OCCUR's own sign-in screens (from the design), built on Clerk's custom-flow hooks. Clerk still does the
+ * authentication. Clerk's newer hooks are used because they also run Clerk Protect's security check for us.
+ */
 export function CustomSignIn({ title, message: intro }: { title: string; message?: string }) {
-  const { isLoaded, signIn, setActive } = useSignIn();
+  const { isLoaded } = useAuth();
+  const { signIn } = useSignIn();
   const next = safeNext(useSearchParams().get("redirect_url"));
   const [step, setStep] = useState<Step>("password");
   const [email, setEmail] = useState("");
@@ -36,24 +40,32 @@ export function CustomSignIn({ title, message: intro }: { title: string; message
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
 
-  async function finish(res: { status: string | null; createdSessionId: string | null }) {
-    if (res.status === "complete" && res.createdSessionId) {
-      await setActive!({ session: res.createdSessionId });
-      setDone(true);
-      window.location.assign(next);
-      return true;
-    }
-    return false;
+  /** Turns a finished sign-in into a session and moves on. */
+  async function finish(): Promise<boolean> {
+    if (signIn.status !== "complete") return false;
+    const { error: e } = await signIn.finalize({ navigate: ({ decorateUrl }) => { window.location.assign(decorateUrl(next)); } });
+    if (e) throw e;
+    setDone(true);
+    return true;
+  }
+
+  /** The step after the first factor: a protect check we could not run, or a second factor. */
+  async function afterFirstFactor() {
+    if (await finish()) return;
+    const status = signIn.status as string;
+    if (status === "needs_second_factor" || status === "needs_client_trust") return secondStep();
+    if (status === "needs_protect_check" || signIn.protectCheck) throw new Error("Clerk's security check could not be completed. Reload the page and try again.");
+    throw new Error("We could not finish signing you in. Please try again.");
   }
 
   /** Clerk may ask for a second step: an authenticator code, or an emailed code on a new device. */
-  async function secondStep(res: NonNullable<typeof signIn>) {
-    const options = res.supportedSecondFactors ?? [];
+  async function secondStep() {
+    const options = signIn.supportedSecondFactors ?? [];
     const pick = options.find((f) => f.strategy === "totp") ?? options.find((f) => f.strategy === "email_code") ?? options.find((f) => f.strategy === "phone_code");
     if (!pick) throw new Error("This account needs a verification method that is not available here. Contact your administrator.");
     setFactor(pick.strategy as Factor);
-    if (pick.strategy === "email_code") { await res.prepareSecondFactor({ strategy: "email_code" }); setInfo("We emailed you a 6-digit code."); }
-    else if (pick.strategy === "phone_code") { await res.prepareSecondFactor({ strategy: "phone_code" }); setInfo("We texted you a 6-digit code."); }
+    if (pick.strategy === "email_code") { const r = await signIn.mfa.sendEmailCode(); if (r.error) throw r.error; setInfo("We emailed you a 6-digit code."); }
+    else if (pick.strategy === "phone_code") { const r = await signIn.mfa.sendPhoneCode(); if (r.error) throw r.error; setInfo("We texted you a 6-digit code."); }
     else setInfo(null);
     setCode(""); setStep("code");
   }
@@ -61,24 +73,27 @@ export function CustomSignIn({ title, message: intro }: { title: string; message
   async function run(fn: () => Promise<void>) {
     if (!isLoaded || busy) return;
     setBusy(true); setError(null);
-    try { await fn(); } catch (e) { setError(e instanceof Error && !(e as { errors?: unknown }).errors ? e.message : message(e)); setCode((c) => (step === "code" ? "" : c)); }
+    try { await fn(); } catch (e) { setError(message(e)); setCode((c) => (step === "code" ? "" : c)); }
     finally { setBusy(false); }
   }
 
   const onPassword = (ev: FormEvent) => { ev.preventDefault(); void run(async () => {
-    const res = await signIn!.create({ identifier: email.trim(), password });
-    if (await finish(res)) return;
-    if (res.status === "needs_second_factor" || (res.status as string) === "needs_client_trust") return secondStep(res);
-    throw new Error("We could not finish signing you in. Please try again.");
+    const { error: e } = await signIn.password({ identifier: email.trim(), password });
+    if (e) throw e;
+    await afterFirstFactor();
   }); };
 
   const verify = (c: string) => void run(async () => {
-    const res = await signIn!.attemptSecondFactor({ strategy: factor, code: c });
-    if (!(await finish(res))) throw new Error("That code did not work. Please try again.");
+    const r = factor === "totp" ? await signIn.mfa.verifyTOTP({ code: c }) : factor === "phone_code" ? await signIn.mfa.verifyPhoneCode({ code: c }) : await signIn.mfa.verifyEmailCode({ code: c });
+    if (r.error) throw r.error;
+    if (!(await finish())) throw new Error("That code did not work. Please try again.");
   });
 
   const onForgot = (ev: FormEvent) => { ev.preventDefault(); void run(async () => {
-    await signIn!.create({ strategy: "reset_password_email_code", identifier: email.trim() });
+    const created = await signIn.create({ identifier: email.trim() });
+    if (created.error) throw created.error;
+    const sent = await signIn.resetPasswordEmailCode.sendCode();
+    if (sent.error) throw sent.error;
     setCode(""); setPassword(""); setConfirm(""); setStep("sent");
   }); };
 
@@ -86,9 +101,14 @@ export function CustomSignIn({ title, message: intro }: { title: string; message
   const onReset = (ev: FormEvent) => { ev.preventDefault(); void run(async () => {
     if (code.length < 6) throw new Error("Enter the 6-digit code from your email.");
     if (password !== confirm) throw new Error("The two passwords do not match.");
-    const v = await signIn!.attemptFirstFactor({ strategy: "reset_password_email_code", code, password });
-    if (v.status === "needs_second_factor") return secondStep(v);
-    if (!(await finish(v))) throw new Error("We could not reset your password. Please try again.");
+    const v = await signIn.resetPasswordEmailCode.verifyCode({ code });
+    if (v.error) throw v.error;
+    const r = await signIn.resetPasswordEmailCode.submitPassword({ password });
+    if (r.error) throw r.error;
+    if (await finish()) return;
+    const status = signIn.status as string;
+    if (status === "needs_second_factor" || status === "needs_client_trust") return secondStep();
+    throw new Error("We could not reset your password. Please try again.");
   }); };
 
   const to = (s: Step) => { setStep(s); setError(null); setInfo(null); if (s !== "reset") setCode(""); };

@@ -1,8 +1,7 @@
 "use client";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useSearchParams } from "next/navigation";
-import { useClerk } from "@clerk/nextjs";
-import { useSignIn, useSignUp } from "@clerk/nextjs/legacy";
+import { useAuth, useClerk, useSignIn, useSignUp } from "@clerk/nextjs";
 import { Icon } from "@/lib/icon";
 import { AuthShell } from "@/components/auth/auth-shell";
 import { Field, MIN_PW, OtpBoxes, PasswordMeter, strength } from "@/components/auth/fields";
@@ -10,8 +9,8 @@ import { Field, MIN_PW, OtpBoxes, PasswordMeter, strength } from "@/components/a
 type Step = "you" | "login" | "company" | "verify" | "invite" | "joining" | "invalid";
 
 function message(err: unknown): string {
-  const e = (err as { errors?: { longMessage?: string; message?: string }[] })?.errors?.[0];
-  return e?.longMessage || e?.message || "Something went wrong. Please try again.";
+  const e = err as { errors?: { longMessage?: string; message?: string }[]; longMessage?: string; message?: string };
+  return e?.errors?.[0]?.longMessage || e?.longMessage || e?.errors?.[0]?.message || e?.message || "Something went wrong. Please try again.";
 }
 const USERNAME_OK = /^[a-zA-Z0-9_-]{4,64}$/;
 const USERNAME_RULE = "Choose a username of 4 to 64 characters, using letters, numbers, - and _ only.";
@@ -40,8 +39,9 @@ function useCountdown(start: number) {
  */
 export function CustomSignUp() {
   const clerk = useClerk();
-  const { isLoaded, signUp, setActive } = useSignUp();
-  const { signIn, setActive: setActiveSignIn } = useSignIn();
+  const { isLoaded } = useAuth();
+  const { signUp } = useSignUp();
+  const { signIn } = useSignIn();
   const params = useSearchParams();
   const ticket = params.get("__clerk_ticket");
   const inviteKind = params.get("__clerk_status");
@@ -49,8 +49,8 @@ export function CustomSignUp() {
   const [name, setName] = useState("");
   const [company, setCompany] = useState("");
   const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
   const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [terms, setTerms] = useState(false);
   const [code, setCode] = useState("");
@@ -61,34 +61,39 @@ export function CustomSignUp() {
   const started = useRef(false);
 
   const goHome = () => window.location.assign("/");
+  /** Turns a finished attempt into a session without navigating; the caller decides where to go next. */
+  const stay = { navigate: () => {} };
 
   // An invitation for someone who already has an account: the ticket signs them straight in.
   useEffect(() => {
-    if (!ticket || inviteKind !== "sign_in" || !signIn || started.current) return;
+    if (!ticket || inviteKind !== "sign_in" || !isLoaded || started.current) return;
     started.current = true; setStep("joining");
     void (async () => {
       try {
-        const res = await signIn.create({ strategy: "ticket", ticket });
-        if (res.status === "complete" && res.createdSessionId) { await setActiveSignIn!({ session: res.createdSessionId }); goHome(); }
-        else { setStep("invalid"); setError("We could not accept that invitation."); }
+        const r = await signIn.ticket({ ticket });
+        if (r.error) throw r.error;
+        if (signIn.status === "complete") {
+          const f = await signIn.finalize({ navigate: ({ decorateUrl }) => { window.location.assign(decorateUrl("/")); } });
+          if (f.error) throw f.error;
+        } else { setStep("invalid"); setError("We could not accept that invitation."); }
       } catch (e) { setStep("invalid"); setError(message(e)); }
     })();
-  }, [ticket, inviteKind, signIn, setActiveSignIn]);
+  }, [ticket, inviteKind, isLoaded, signIn]);
 
   // An invitation for a new person: read the invited address from the ticket.
   useEffect(() => {
-    if (!ticket || inviteKind === "sign_in" || inviteKind === "complete" || !signUp || started.current) return;
+    if (!ticket || inviteKind === "sign_in" || inviteKind === "complete" || !isLoaded || started.current) return;
     started.current = true;
     void (async () => {
-      try { const res = await signUp.create({ strategy: "ticket", ticket }); setInviteEmail(res.emailAddress ?? null); }
+      try { const r = await signUp.ticket({ ticket }); if (r.error) throw r.error; setInviteEmail(signUp.emailAddress ?? null); }
       catch (e) { setStep("invalid"); setError(message(e)); }
     })();
-  }, [ticket, inviteKind, signUp]);
+  }, [ticket, inviteKind, isLoaded, signUp]);
 
   async function run(fn: () => Promise<void>) {
     if (!isLoaded || busy) return;
     setBusy(true); setError(null);
-    try { await fn(); } catch (e) { setError(e instanceof Error && !(e as { errors?: unknown }).errors ? e.message : message(e)); }
+    try { await fn(); } catch (e) { setError(message(e)); }
     finally { setBusy(false); }
   }
 
@@ -101,6 +106,9 @@ export function CustomSignUp() {
     await clerk.setActive({ organization: org.id });
     goHome();
   }
+
+  /** A Clerk Protect check that the page could not run itself. */
+  const protectBlocked = () => Boolean(signUp.protectCheck) || (signUp.missingFields as string[]).includes("protect_check");
 
   const go = (to: Step) => { setError(null); setStep(to); };
   const onYou = (ev: FormEvent) => { ev.preventDefault();
@@ -115,26 +123,40 @@ export function CustomSignUp() {
   const onCompany = (ev: FormEvent) => { ev.preventDefault(); void run(async () => {
     if (company.trim().length < 2) throw new Error("Enter your company name.");
     if (!terms) throw new Error("Please agree to the terms to continue.");
-    const res = await signUp!.create({ emailAddress: email.trim(), username: username.trim(), password, firstName: first, lastName: rest.join(" ") || undefined });
-    const missing = res.missingFields.filter((f) => f !== "email_address");
-    if (missing.length) throw new Error(`Sign-up also needs: ${missing.join(", ").replace(/_/g, " ")}. Contact OCCUR support.`);
-    await res.prepareEmailAddressVerification({ strategy: "email_code" });
+    const made = await signUp.password({ emailAddress: email.trim(), username: username.trim(), password, firstName: first, lastName: rest.join(" ") || undefined, legalAccepted: true });
+    if (made.error) throw made.error;
+    if (protectBlocked()) throw new Error("Clerk's security check could not be completed. Reload the page and try again.");
+    const others = (signUp.missingFields as string[]).filter((f) => f !== "email_address");
+    if (others.length) throw new Error(`Sign-up also needs: ${others.join(", ").replace(/_/g, " ")}. Contact OCCUR support.`);
+    const sent = await signUp.verifications.sendEmailCode();
+    if (sent.error) throw sent.error;
     setCode(""); restart(); setStep("verify");
   }); };
 
   const verify = (c: string) => void run(async () => {
-    const res = await signUp!.attemptEmailAddressVerification({ code: c });
-    if (res.status === "complete" && res.createdSessionId) { await setActive!({ session: res.createdSessionId }); await makeCompany(); return; }
+    const v = await signUp.verifications.verifyEmailCode({ code: c });
+    if (v.error) throw v.error;
+    if (signUp.status === "complete") {
+      const f = await signUp.finalize(stay);
+      if (f.error) throw f.error;
+      await makeCompany();
+      return;
+    }
     setCode(""); throw new Error("That code did not work. Please try again.");
   });
 
-  const resend = () => void run(async () => { await signUp!.prepareEmailAddressVerification({ strategy: "email_code" }); setCode(""); restart(); });
+  const resend = () => void run(async () => { const r = await signUp.verifications.sendEmailCode(); if (r.error) throw r.error; setCode(""); restart(); });
 
   const onInvite = (ev: FormEvent) => { ev.preventDefault(); void run(async () => {
-    if (!pwOk) throw new Error(`Choose a stronger password of at least ${MIN_PW} characters.`);
     if (!USERNAME_OK.test(username.trim())) throw new Error(USERNAME_RULE);
-    const res = await signUp!.update({ username: username.trim(), password, firstName: first || undefined, lastName: rest.join(" ") || undefined });
-    if (res.status === "complete" && res.createdSessionId) { await setActive!({ session: res.createdSessionId }); goHome(); return; }
+    if (!pwOk) throw new Error(`Choose a stronger password of at least ${MIN_PW} characters.`);
+    const u = await signUp.update({ username: username.trim(), password, firstName: first || undefined, lastName: rest.join(" ") || undefined });
+    if (u.error) throw u.error;
+    if (signUp.status === "complete") {
+      const f = await signUp.finalize({ navigate: ({ decorateUrl }) => { window.location.assign(decorateUrl("/")); } });
+      if (f.error) throw f.error;
+      return;
+    }
     throw new Error("We could not finish setting up your account. Ask your company admin to send a new invitation.");
   }); };
 
